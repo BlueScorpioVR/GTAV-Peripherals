@@ -1,0 +1,35 @@
+<Window x:Class="GTAVPeripheralsManager.RawIniEditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Raw INI Editor - GTAV Peripherals"
+        Width="980" Height="700" WindowStartupLocation="CenterOwner"
+        Background="#11161F">
+    <Grid Margin="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <DockPanel Grid.Row="0" Margin="0,0,0,10">
+            <TextBlock Text="INI File:" Margin="0,0,8,0" FontWeight="SemiBold"/>
+            <ComboBox x:Name="FileSelector" Width="280" SelectionChanged="FileSelector_SelectionChanged"/>
+            <TextBlock x:Name="FilePathText" Margin="12,0,0,0" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+
+        <TextBox x:Name="EditorBox" Grid.Row="1"
+                 AcceptsReturn="True" AcceptsTab="True"
+                 FontFamily="Consolas" FontSize="12.5"
+                 HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                 VerticalContentAlignment="Top" Padding="8"/>
+
+        <DockPanel Grid.Row="2" Margin="0,10,0,0">
+            <TextBlock x:Name="StatusLabel" DockPanel.Dock="Left" Style="{StaticResource MutedText}"/>
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="Reload from Disk" Click="Reload_Click" Margin="0,0,8,0"/>
+                <Button Content="Save &amp; Apply" Style="{StaticResource PrimaryButton}" Click="Save_Click" Margin="0,0,8,0"/>
+                <Button Content="Close" Click="Close_Click"/>
+            </StackPanel>
+        </DockPanel>
+    </Grid>
+</Window>

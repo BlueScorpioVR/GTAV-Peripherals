@@ -1,0 +1,506 @@
+<UserControl x:Class="GTAVPeripheralsManager.NicheVehicleVisualizerControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:GTAVPeripheralsManager">
+    <UserControl.Resources>
+        <Style x:Key="NichePill" TargetType="Border">
+            <Setter Property="Background" Value="#1E293B"/>
+            <Setter Property="BorderBrush" Value="#334155"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="Padding" Value="6,1.5"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+        </Style>
+        <Style x:Key="NichePillTxt" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="9.5"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontFamily" Value="Consolas"/>
+            <Setter Property="Foreground" Value="#94A3B8"/>
+        </Style>
+    </UserControl.Resources>
+
+    <Border x:Name="RootCard" Background="#161E2B" BorderBrush="#324056" BorderThickness="1.5" CornerRadius="6" Padding="10,8">
+        <StackPanel>
+            <!-- HEADER BAR -->
+            <DockPanel Margin="0,0,0,6">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock x:Name="TitleText" Text="NICHE VEHICLE" FontWeight="Bold" FontSize="13.5" Foreground="#38BDF8" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="SubtitleText" Text="" Style="{StaticResource MutedText}" FontSize="11"/>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <ToggleButton x:Name="ModePreviewToggle" Content="Preview Mode" Visibility="Collapsed"
+                                  FontSize="10.5" Padding="8,2" Margin="0,0,6,0" FontWeight="SemiBold"/>
+                    <Border x:Name="OwnerPill" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" CornerRadius="6" Padding="7,1.5" Margin="0,0,5,0">
+                        <TextBlock x:Name="OwnerPillText" Text="FREEFORM" FontSize="9.5" FontWeight="Bold" FontFamily="Consolas" Foreground="#94A3B8"/>
+                    </Border>
+                    <Border x:Name="HybridAssistPill" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" CornerRadius="6" Padding="7,1.5">
+                        <TextBlock x:Name="HybridAssistText" Text="ACTIVE" FontSize="9.5" FontWeight="Bold" FontFamily="Consolas" Foreground="#94A3B8"/>
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+
+            <!-- ==================== 0. GROUND CAR VISUAL (SHARED BY FLYING HYBRID & SUB-CAR IN GROUND MODE) ==================== -->
+            <local:VehicleVisualizersControl x:Name="GroundCarViz" DisplayMode="CarOnly" Visibility="Collapsed"/>
+
+            <!-- ==================== 1. MOTORCYCLE & QUAD ==================== -->
+            <Grid x:Name="MotoPanel" Visibility="Collapsed" Height="154">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Side-profile bike that tilts on Wheelie / Tuck -->
+                <Canvas Grid.Column="0" Width="210" Height="146" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Line X1="10" Y1="126" X2="200" Y2="126" Stroke="#334155" StrokeThickness="1.5" StrokeDashArray="4,3"/>
+                    <Canvas x:Name="MotoBody" Width="210" Height="146" RenderTransformOrigin="0.33,0.78">
+                        <Canvas.RenderTransform>
+                            <RotateTransform x:Name="MotoLeanRotate" Angle="0"/>
+                        </Canvas.RenderTransform>
+                        <!-- Rear Wheel + Front Wheel -->
+                        <Ellipse Canvas.Left="46" Canvas.Top="84" Width="38" Height="38" Stroke="#CBD5E1" StrokeThickness="4.5" Fill="#0F172A"/>
+                        <Ellipse Canvas.Left="132" Canvas.Top="84" Width="38" Height="38" Stroke="#CBD5E1" StrokeThickness="4.5" Fill="#0F172A"/>
+                        <!-- Swingarm, Frame, Fuel Tank, Seat & Fork -->
+                        <Line X1="65" Y1="103" X2="104" Y2="84" Stroke="#64748B" StrokeThickness="4"/>
+                        <Polygon Points="82,76 124,62 140,76 112,92" Fill="#2563EB" Stroke="#93C5FD" StrokeThickness="1.2"/>
+                        <Polygon Points="60,72 90,74 84,84 56,80" Fill="#1E293B" Stroke="#475569" StrokeThickness="1"/>
+                        <Line X1="130" Y1="58" X2="151" Y2="103" Stroke="#94A3B8" StrokeThickness="4"/>
+                        <!-- Headlight + Boost + Melee + Weapons -->
+                        <Polygon x:Name="MotoBeam" Points="148,66 208,50 208,84" Fill="#FEF08A" Opacity="0"/>
+                        <Polygon x:Name="MotoBoostFlame" Points="48,88 48,100 18,94" Fill="#38BDF8" Opacity="0"/>
+                        <Line x:Name="MotoWeaponLaser" X1="150" Y1="76" X2="208" Y2="76" Stroke="#F59E0B" StrokeThickness="2.5" StrokeDashArray="3,2" Opacity="0"/>
+                        <Ellipse x:Name="MotoBrakeLamp" Canvas.Left="51" Canvas.Top="74" Width="7" Height="5" Fill="#EF4444" Opacity="0.2"/>
+                    </Canvas>
+                    <TextBlock x:Name="MotoLeanStateText" Canvas.Left="12" Canvas.Top="8" Text="LEVEL" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8"/>
+                </Canvas>
+
+                <!-- Handlebar Steer Dial -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Grid Width="92" Height="92" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <RotateTransform x:Name="MotoBarRotate" Angle="0"/>
+                        </Grid.RenderTransform>
+                        <Ellipse Width="78" Height="78" Stroke="#475569" StrokeThickness="2" Fill="#0D131D"/>
+                        <Rectangle Width="84" Height="8" RadiusX="3" RadiusY="3" Fill="#94A3B8" VerticalAlignment="Center"/>
+                        <Rectangle Width="14" Height="8" RadiusX="2" RadiusY="2" Fill="#3B82F6" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                        <Rectangle Width="14" Height="8" RadiusX="2" RadiusY="2" Fill="#3B82F6" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        <Ellipse Width="16" Height="16" Fill="#1E293B" Stroke="#E2E8F0" StrokeThickness="1.5"/>
+                    </Grid>
+                    <TextBlock x:Name="MotoSteerText" Text="0 deg" FontFamily="Consolas" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <TextBlock Text="Handlebar Lock" Style="{StaticResource MutedText}" FontSize="9.5" HorizontalAlignment="Center"/>
+                </StackPanel>
+
+                <!-- Throttle / Brake / Gear -->
+                <Grid Grid.Column="2" Margin="6,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Column="0" Grid.Row="0" Text="THR" FontSize="10" Foreground="#34D399" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="0" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="MotoThrFill" VerticalAlignment="Bottom" Height="0" Fill="#10B981" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="MotoThrPct" Grid.Column="0" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="1" Grid.Row="0" Text="BRK" FontSize="10" Foreground="#F87171" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="1" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="MotoBrkFill" VerticalAlignment="Bottom" Height="0" Fill="#EF4444" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="MotoBrkPct" Grid.Column="1" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="2" Grid.Row="0" Text="LEAN" FontSize="10" Foreground="#38BDF8" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="2" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="MotoLeanFill" VerticalAlignment="Center" Height="6" Fill="#38BDF8" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="MotoLeanVal" Grid.Column="2" Grid.Row="2" Text="0.0" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+                </Grid>
+
+                <!-- Feature Pills & Readout -->
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <WrapPanel Margin="0,0,0,6">
+                        <Border x:Name="MotoPillGear" Style="{StaticResource NichePill}"><TextBlock x:Name="MotoPillGearTxt" Text="GEAR: 1" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="MotoPillLight" Style="{StaticResource NichePill}"><TextBlock x:Name="MotoPillLightTxt" Text="LGHT" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="MotoPillMeleeL" Style="{StaticResource NichePill}"><TextBlock Text="KICK L" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="MotoPillMeleeR" Style="{StaticResource NichePill}"><TextBlock Text="KICK R" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="MotoPillBoost" Style="{StaticResource NichePill}"><TextBlock Text="BOOST" Style="{StaticResource NichePillTxt}"/></Border>
+                    </WrapPanel>
+                    <TextBlock x:Name="MotoInfoText" Text="HOTAS Y -> Analog Wheelie / Tuck | Wheel -> Steer &amp; Pedals"
+                               Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- ==================== 2. BICYCLE / BMX ==================== -->
+            <Grid x:Name="BicyclePanel" Visibility="Collapsed" Height="154">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <Canvas Grid.Column="0" Width="210" Height="146" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Line X1="10" Y1="126" X2="200" Y2="126" Stroke="#334155" StrokeThickness="1.5" StrokeDashArray="4,3"/>
+                    <Canvas x:Name="BikeBody" Width="210" Height="146" RenderTransformOrigin="0.33,0.78">
+                        <Canvas.RenderTransform>
+                            <TransformGroup>
+                                <RotateTransform x:Name="BikeLeanRotate" Angle="0"/>
+                                <TranslateTransform x:Name="BikeHopTranslate" Y="0"/>
+                            </TransformGroup>
+                        </Canvas.RenderTransform>
+                        <Ellipse Canvas.Left="46" Canvas.Top="82" Width="40" Height="40" Stroke="#E2E8F0" StrokeThickness="3" Fill="Transparent"/>
+                        <Ellipse Canvas.Left="130" Canvas.Top="82" Width="40" Height="40" Stroke="#E2E8F0" StrokeThickness="3" Fill="Transparent"/>
+                        <!-- Diamond Bicycle Frame -->
+                        <Polygon Points="66,102 98,66 136,68 104,102" Stroke="#10B981" StrokeThickness="3" Fill="Transparent"/>
+                        <Line X1="98" Y1="66" X2="94" Y2="54" Stroke="#CBD5E1" StrokeThickness="3"/>
+                        <Line X1="136" Y1="68" X2="150" Y2="102" Stroke="#CBD5E1" StrokeThickness="3"/>
+                        <Line X1="132" Y1="54" X2="138" Y2="68" Stroke="#CBD5E1" StrokeThickness="3"/>
+                        <Polygon x:Name="BikeBeam" Points="144,62 206,46 206,78" Fill="#FEF08A" Opacity="0"/>
+                    </Canvas>
+                    <TextBlock x:Name="BikeStateText" Canvas.Left="12" Canvas.Top="8" Text="COAST" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold" Foreground="#10B981"/>
+                </Canvas>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Grid Width="92" Height="92" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <RotateTransform x:Name="BikeBarRotate" Angle="0"/>
+                        </Grid.RenderTransform>
+                        <Ellipse Width="78" Height="78" Stroke="#475569" StrokeThickness="2" Fill="#0D131D"/>
+                        <Rectangle Width="84" Height="7" RadiusX="3" RadiusY="3" Fill="#10B981" VerticalAlignment="Center"/>
+                        <Ellipse Width="14" Height="14" Fill="#1E293B" Stroke="#E2E8F0" StrokeThickness="1.5"/>
+                    </Grid>
+                    <TextBlock x:Name="BikeSteerText" Text="0 deg" FontFamily="Consolas" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <TextBlock Text="Handlebar Angle" Style="{StaticResource MutedText}" FontSize="9.5" HorizontalAlignment="Center"/>
+                </StackPanel>
+
+                <Grid Grid.Column="2" Margin="6,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Column="0" Grid.Row="0" Text="PEDAL" FontSize="9.5" Foreground="#34D399" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="0" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="BikePedalFill" VerticalAlignment="Bottom" Height="0" Fill="#10B981" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="BikePedalPct" Grid.Column="0" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="1" Grid.Row="0" Text="BRAKE" FontSize="9.5" Foreground="#F87171" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="1" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="BikeBrakeFill" VerticalAlignment="Bottom" Height="0" Fill="#EF4444" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="BikeBrakePct" Grid.Column="1" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="2" Grid.Row="0" Text="LEAN" FontSize="9.5" Foreground="#38BDF8" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="2" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="BikeLeanFill" VerticalAlignment="Center" Height="6" Fill="#38BDF8" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="BikeLeanVal" Grid.Column="2" Grid.Row="2" Text="0.0" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+                </Grid>
+
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <WrapPanel Margin="0,0,0,6">
+                        <Border x:Name="BikePillSprint" Style="{StaticResource NichePill}"><TextBlock Text="SPRINT (>85%)" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="BikePillHop" Style="{StaticResource NichePill}"><TextBlock Text="BUNNY HOP" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="BikePillDuck" Style="{StaticResource NichePill}"><TextBlock Text="TUCK" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="BikePillLight" Style="{StaticResource NichePill}"><TextBlock Text="LGHT" Style="{StaticResource NichePillTxt}"/></Border>
+                    </WrapPanel>
+                    <TextBlock Text="Gas Pedal = Pedal (Floor to Sprint) | Brake = Front+Rear Brake | Handbrake = Bunny Hop | HOTAS Y = Lean/Manual"
+                               Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- ==================== 3. FLYING CARS & BIKES (DELUXO / OPPRESSOR) ==================== -->
+            <Grid x:Name="FlyingHybridPanel" Visibility="Collapsed" Height="154">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Transformable Deluxo/Oppressor top-down hull -->
+                <Canvas Grid.Column="0" Width="210" Height="146" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas Canvas.Left="45" Canvas.Top="14" Width="120" Height="120" RenderTransformOrigin="0.5,0.5">
+                        <Canvas.RenderTransform>
+                            <TransformGroup>
+                                <ScaleTransform x:Name="FlyHybScale" ScaleX="1" ScaleY="1"/>
+                                <RotateTransform x:Name="FlyHybRollRotate" Angle="0"/>
+                            </TransformGroup>
+                        </Canvas.RenderTransform>
+                        <!-- Deployable Glide Wings / Hover Pods (hidden on road, deployed in hover/flight) -->
+                        <Polygon x:Name="FlyHybWingL" Points="40,46 4,76 40,84" Fill="#0284C7" Stroke="#38BDF8" StrokeThickness="1.2" Opacity="0"/>
+                        <Polygon x:Name="FlyHybWingR" Points="80,46 116,76 80,84" Fill="#0284C7" Stroke="#38BDF8" StrokeThickness="1.2" Opacity="0"/>
+                        <Ellipse x:Name="FlyHybPodFL" Canvas.Left="22" Canvas.Top="24" Width="18" Height="18" Fill="#22D3EE" Opacity="0"/>
+                        <Ellipse x:Name="FlyHybPodFR" Canvas.Left="80" Canvas.Top="24" Width="18" Height="18" Fill="#22D3EE" Opacity="0"/>
+                        <Ellipse x:Name="FlyHybPodRL" Canvas.Left="22" Canvas.Top="76" Width="18" Height="18" Fill="#22D3EE" Opacity="0"/>
+                        <Ellipse x:Name="FlyHybPodRR" Canvas.Left="80" Canvas.Top="76" Width="18" Height="18" Fill="#22D3EE" Opacity="0"/>
+                        <!-- Road Wheels (visible in Road mode, folded away in Hover / Flight) -->
+                        <Rectangle x:Name="FlyHybWheelFL" Canvas.Left="33" Canvas.Top="24" Width="7" Height="18" RadiusX="2" RadiusY="2"
+                                   Fill="#64748B" Stroke="#E2E8F0" StrokeThickness="1" RenderTransformOrigin="0.5,0.5">
+                            <Rectangle.RenderTransform>
+                                <RotateTransform x:Name="FlyHybWheelFLAngle" Angle="0"/>
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
+                        <Rectangle x:Name="FlyHybWheelFR" Canvas.Left="80" Canvas.Top="24" Width="7" Height="18" RadiusX="2" RadiusY="2"
+                                   Fill="#64748B" Stroke="#E2E8F0" StrokeThickness="1" RenderTransformOrigin="0.5,0.5">
+                            <Rectangle.RenderTransform>
+                                <RotateTransform x:Name="FlyHybWheelFRAngle" Angle="0"/>
+                            </Rectangle.RenderTransform>
+                        </Rectangle>
+                        <Rectangle x:Name="FlyHybWheelRL" Canvas.Left="33" Canvas.Top="74" Width="7" Height="18" RadiusX="2" RadiusY="2"
+                                   Fill="#475569" Stroke="#94A3B8" StrokeThickness="1"/>
+                        <Rectangle x:Name="FlyHybWheelRR" Canvas.Left="80" Canvas.Top="74" Width="7" Height="18" RadiusX="2" RadiusY="2"
+                                   Fill="#475569" Stroke="#94A3B8" StrokeThickness="1"/>
+                        <!-- Chassis -->
+                        <Rectangle x:Name="FlyHybChassisRect" Canvas.Left="40" Canvas.Top="18" Width="40" Height="82" RadiusX="10" RadiusY="10" Fill="#1E293B" Stroke="#94A3B8" StrokeThickness="1.5"/>
+                        <Polygon Points="46,36 74,36 70,54 50,54" Fill="#0F172A" Stroke="#38BDF8" StrokeThickness="1"/>
+                        <!-- Rocket Boost + Weapons -->
+                        <Polygon x:Name="FlyHybFlame" Points="52,100 68,100 60,120" Fill="#F97316" Opacity="0"/>
+                        <Line x:Name="FlyHybGunL" X1="46" Y1="18" X2="46" Y2="2" Stroke="#F59E0B" StrokeThickness="2.5" StrokeDashArray="3,2" Opacity="0"/>
+                        <Line x:Name="FlyHybGunR" X1="74" Y1="18" X2="74" Y2="2" Stroke="#F59E0B" StrokeThickness="2.5" StrokeDashArray="3,2" Opacity="0"/>
+                    </Canvas>
+                    <TextBlock x:Name="FlyHybStateTxt" Canvas.Left="8" Canvas.Top="6" Text="ROAD MODE" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24"/>
+                </Canvas>
+
+                <!-- 2D Attitude / Steer Ball -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Canvas Width="98" Height="98">
+                        <Ellipse Width="94" Height="94" Canvas.Left="2" Canvas.Top="2" Fill="#0D131D" Stroke="#334155" StrokeThickness="1.5"/>
+                        <Line X1="49" Y1="6" X2="49" Y2="92" Stroke="#1E293B" StrokeThickness="1"/>
+                        <Line X1="6" Y1="49" X2="92" Y2="49" Stroke="#1E293B" StrokeThickness="1"/>
+                        <Ellipse x:Name="FlyHybStickDot" Width="14" Height="14" Canvas.Left="42" Canvas.Top="42" Fill="#38BDF8" Stroke="#BAE6FD" StrokeThickness="1.5"/>
+                    </Canvas>
+                    <TextBlock x:Name="FlyHybAttText" Text="P:0.00 R:0.00" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+
+                <!-- Throttle / Yaw / Steer -->
+                <Grid Grid.Column="2" Margin="6,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Column="0" Grid.Row="0" Text="THR" FontSize="10" Foreground="#34D399" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="0" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="FlyHybThrFill" VerticalAlignment="Bottom" Height="0" Fill="#10B981" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="FlyHybThrPct" Grid.Column="0" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="1" Grid.Row="0" Text="YAW/STR" FontSize="10" Foreground="#A78BFA" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="1" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="FlyHybYawFill" VerticalAlignment="Center" Height="6" Fill="#A855F7" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="FlyHybYawVal" Grid.Column="1" Grid.Row="2" Text="0.0" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+                </Grid>
+
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <WrapPanel Margin="0,0,0,6">
+                        <Border x:Name="FlyHybPillTransform" Style="{StaticResource NichePill}"><TextBlock x:Name="FlyHybPillTransformTxt" Text="MODE:ROAD" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="FlyHybPillBoost" Style="{StaticResource NichePill}"><TextBlock Text="BOOST" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="FlyHybPillFire" Style="{StaticResource NichePill}"><TextBlock Text="FIRE" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="FlyHybPillFlare" Style="{StaticResource NichePill}"><TextBlock Text="FLARE" Style="{StaticResource NichePillTxt}"/></Border>
+                    </WrapPanel>
+                    <TextBlock x:Name="FlyHybInfoText" Text="Press your bound Transform button (or toggle 'Preview: Hover / Flight' above) to transform between Road and Hover / Flight."
+                               Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- ==================== 4. BOATS & JET SKIS ==================== -->
+            <Grid x:Name="BoatPanel" Visibility="Collapsed" Height="154">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Side boat hull showing Bow Trim + Wake -->
+                <Canvas Grid.Column="0" Width="210" Height="146" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Path Data="M 10,108 Q 40,102 70,108 Q 100,114 130,108 Q 160,102 195,108" Stroke="#0284C7" StrokeThickness="2"/>
+                    <Canvas x:Name="BoatHull" Width="210" Height="146" RenderTransformOrigin="0.45,0.68">
+                        <Canvas.RenderTransform>
+                            <RotateTransform x:Name="BoatTrimRotate" Angle="0"/>
+                        </Canvas.RenderTransform>
+                        <!-- Boat Hull -->
+                        <Polygon Points="42,96 154,96 184,78 48,78" Fill="#1E293B" Stroke="#38BDF8" StrokeThickness="1.8"/>
+                        <Polygon Points="84,78 134,78 122,62 92,62" Fill="#0F172A" Stroke="#94A3B8" StrokeThickness="1.2"/>
+                        <Polygon x:Name="BoatBeam" Points="176,78 208,64 208,90" Fill="#FEF08A" Opacity="0"/>
+                        <Path x:Name="BoatWake" Data="M 38,94 L 12,86 M 38,100 L 10,102" Stroke="#38BDF8" StrokeThickness="2" Opacity="0.15"/>
+                        <Line x:Name="BoatGunLine" X1="168" Y1="76" X2="208" Y2="76" Stroke="#F59E0B" StrokeThickness="2.5" StrokeDashArray="3,2" Opacity="0"/>
+                    </Canvas>
+                    <TextBlock x:Name="BoatTrimStateText" Canvas.Left="10" Canvas.Top="8" Text="TRIM: LEVEL" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold" Foreground="#38BDF8"/>
+                </Canvas>
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Grid Width="92" Height="92" RenderTransformOrigin="0.5,0.5">
+                        <Grid.RenderTransform>
+                            <RotateTransform x:Name="BoatHelmRotate" Angle="0"/>
+                        </Grid.RenderTransform>
+                        <Ellipse Width="78" Height="78" Stroke="#38BDF8" StrokeThickness="5" Fill="#0D131D"/>
+                        <Line X1="46" Y1="6" X2="46" Y2="86" Stroke="#94A3B8" StrokeThickness="3"/>
+                        <Line X1="6" Y1="46" X2="86" Y2="46" Stroke="#94A3B8" StrokeThickness="3"/>
+                        <Ellipse Width="16" Height="16" Fill="#1E293B" Stroke="#E2E8F0" StrokeThickness="1.5"/>
+                    </Grid>
+                    <TextBlock x:Name="BoatSteerText" Text="0 deg" FontFamily="Consolas" FontSize="11" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                    <TextBlock Text="Marine Helm" Style="{StaticResource MutedText}" FontSize="9.5" HorizontalAlignment="Center"/>
+                </StackPanel>
+
+                <Grid Grid.Column="2" Margin="6,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Column="0" Grid.Row="0" Text="PWR" FontSize="10" Foreground="#34D399" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="0" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="BoatThrFill" VerticalAlignment="Bottom" Height="0" Fill="#10B981" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="BoatThrPct" Grid.Column="0" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="1" Grid.Row="0" Text="REV" FontSize="10" Foreground="#F87171" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="1" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="BoatRevFill" VerticalAlignment="Bottom" Height="0" Fill="#EF4444" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="BoatRevPct" Grid.Column="1" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="2" Grid.Row="0" Text="TRIM" FontSize="10" Foreground="#38BDF8" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="2" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="BoatTrimFill" VerticalAlignment="Center" Height="6" Fill="#38BDF8" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="BoatTrimVal" Grid.Column="2" Grid.Row="2" Text="0.0" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+                </Grid>
+
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <WrapPanel Margin="0,0,0,6">
+                        <Border x:Name="BoatPillLight" Style="{StaticResource NichePill}"><TextBlock Text="LGHT" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="BoatPillFire" Style="{StaticResource NichePill}"><TextBlock Text="FIRE" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="BoatPillHorn" Style="{StaticResource NichePill}"><TextBlock Text="HORN" Style="{StaticResource NichePillTxt}"/></Border>
+                    </WrapPanel>
+                    <TextBlock Text="Wheel steers boat hull | HOTAS Stick Y adjusts analog Bow Trim to skim waves | Optional HOTAS marine throttle."
+                               Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+
+            <!-- ==================== 5. SUBMARINES & SUBMERSIBLE CARS ==================== -->
+            <Grid x:Name="SubmarinePanel" Visibility="Collapsed" Height="154">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="220"/>
+                    <ColumnDefinition Width="150"/>
+                    <ColumnDefinition Width="160"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Side-profile submersible hull tilting with Pitch (Road Car <-> Submarine) -->
+                <Canvas Grid.Column="0" Width="210" Height="146" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Canvas x:Name="SubHull" Width="210" Height="146" RenderTransformOrigin="0.5,0.5">
+                        <Canvas.RenderTransform>
+                            <RotateTransform x:Name="SubPitchRotate" Angle="0"/>
+                        </Canvas.RenderTransform>
+                        <!-- ROAD / SURFACE CAR MODE (Stromberg / Toreador on road) -->
+                        <Canvas x:Name="SubRoadGroup" Width="210" Height="146" Visibility="Visible">
+                            <Line X1="14" Y1="104" X2="196" Y2="104" Stroke="#334155" StrokeThickness="2"/>
+                            <!-- Side-profile sports coupe body -->
+                            <Polygon Points="30,88 176,88 184,78 164,70 138,54 78,54 52,70 30,74" Fill="#1E293B" Stroke="#94A3B8" StrokeThickness="1.6"/>
+                            <Polygon Points="82,58 134,58 152,70 68,70" Fill="#0F172A" Stroke="#38BDF8" StrokeThickness="1"/>
+                            <!-- Road Wheels resting on Y=104 -->
+                            <Ellipse Canvas.Left="46" Canvas.Top="80" Width="24" Height="24" Fill="#0F172A" Stroke="#94A3B8" StrokeThickness="2.2"/>
+                            <Ellipse Canvas.Left="53" Canvas.Top="87" Width="10" Height="10" Fill="#475569"/>
+                            <Ellipse Canvas.Left="138" Canvas.Top="80" Width="24" Height="24" Fill="#0F172A" Stroke="#94A3B8" StrokeThickness="2.2"/>
+                            <Ellipse Canvas.Left="145" Canvas.Top="87" Width="10" Height="10" Fill="#475569"/>
+                            <!-- Road Lights / Brake / Boost -->
+                            <Polygon x:Name="SubRoadBeam" Points="182,76 210,64 210,88" Fill="#FEF08A" Opacity="0"/>
+                            <Rectangle x:Name="SubRoadBrakeLamp" Canvas.Left="28" Canvas.Top="75" Width="5" Height="9" RadiusX="1" RadiusY="1" Fill="#EF4444" Opacity="0.2"/>
+                            <Polygon x:Name="SubRoadBoostFlame" Points="28,77 28,87 8,82" Fill="#F97316" Opacity="0"/>
+                        </Canvas>
+                        <!-- SUBMERGED UNDERWATER MODE -->
+                        <Canvas x:Name="SubSubmergedGroup" Width="210" Height="146" Visibility="Collapsed">
+                            <Rectangle Canvas.Left="2" Canvas.Top="24" Width="206" Height="118" RadiusX="8" RadiusY="8" Fill="#082F49" Opacity="0.45"/>
+                            <Path Data="M 6,24 Q 32,18 58,24 Q 84,30 110,24 Q 136,18 162,24 Q 186,30 204,24" Stroke="#0284C7" StrokeThickness="1.8"/>
+                            <Ellipse Canvas.Left="46" Canvas.Top="40" Width="6" Height="6" Stroke="#38BDF8" StrokeThickness="1" Opacity="0.7"/>
+                            <Ellipse Canvas.Left="168" Canvas.Top="46" Width="5" Height="5" Stroke="#38BDF8" StrokeThickness="1" Opacity="0.6"/>
+                            <Ellipse Canvas.Left="126" Canvas.Top="34" Width="7" Height="7" Stroke="#67E8F9" StrokeThickness="1" Opacity="0.65"/>
+                            <!-- Sub hull + conning tower + diving planes -->
+                            <Rectangle Canvas.Left="36" Canvas.Top="64" Width="134" Height="34" RadiusX="17" RadiusY="17" Fill="#1E293B" Stroke="#22D3EE" StrokeThickness="1.8"/>
+                            <Rectangle Canvas.Left="84" Canvas.Top="48" Width="32" Height="18" RadiusX="4" RadiusY="4" Fill="#0F172A" Stroke="#22D3EE" StrokeThickness="1.2"/>
+                            <Polygon Points="50,76 38,66 38,96 50,86" Fill="#0F172A" Stroke="#38BDF8" StrokeThickness="1"/>
+                            <Polygon Points="132,78 148,74 148,88 132,84" Fill="#0F172A" Stroke="#38BDF8" StrokeThickness="1"/>
+                            <Ellipse Canvas.Left="146" Canvas.Top="72" Width="18" Height="18" Fill="#0C4A6E" Stroke="#67E8F9" StrokeThickness="1.2"/>
+                            <Polygon x:Name="SubBeam" Points="166,76 208,60 208,92" Fill="#A5F3FC" Opacity="0"/>
+                            <Line x:Name="SubTorpedoLine" X1="168" Y1="84" X2="208" Y2="84" Stroke="#EF4444" StrokeThickness="2.5" StrokeDashArray="4,2" Opacity="0"/>
+                            <Polygon x:Name="SubPropFlame" Points="34,74 34,88 12,81" Fill="#22D3EE" Opacity="0"/>
+                        </Canvas>
+                    </Canvas>
+                    <TextBlock x:Name="SubStateText" Canvas.Left="8" Canvas.Top="6" Text="ROAD / SURFACE" FontFamily="Consolas" FontSize="10.5" FontWeight="Bold" Foreground="#FBBF24"/>
+                </Canvas>
+
+                <!-- Turn + Pitch Attitude -->
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <Canvas Width="98" Height="98">
+                        <Ellipse Width="94" Height="94" Canvas.Left="2" Canvas.Top="2" Fill="#0D131D" Stroke="#164E63" StrokeThickness="1.5"/>
+                        <Line X1="49" Y1="6" X2="49" Y2="92" Stroke="#1E293B" StrokeThickness="1"/>
+                        <Line X1="6" Y1="49" X2="92" Y2="49" Stroke="#1E293B" StrokeThickness="1"/>
+                        <Ellipse x:Name="SubStickDot" Width="14" Height="14" Canvas.Left="42" Canvas.Top="42" Fill="#22D3EE" Stroke="#CFFAFE" StrokeThickness="1.5"/>
+                    </Canvas>
+                    <TextBlock x:Name="SubAttText" Text="P:0.00 T:0.00" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                </StackPanel>
+
+                <!-- Thrust / Depth (Ascend vs Descend) -->
+                <Grid Grid.Column="2" Margin="6,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Column="0" Grid.Row="0" Text="THRUST" FontSize="9.5" Foreground="#34D399" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="0" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="SubThrFill" VerticalAlignment="Bottom" Height="0" Fill="#10B981" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="SubThrPct" Grid.Column="0" Grid.Row="2" Text="0%" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+
+                    <TextBlock Grid.Column="1" Grid.Row="0" Text="DEPTH" FontSize="9.5" Foreground="#22D3EE" HorizontalAlignment="Center"/>
+                    <Border Grid.Column="1" Grid.Row="1" Width="18" Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="3" Margin="0,3">
+                        <Rectangle x:Name="SubDepthFill" VerticalAlignment="Center" Height="6" Fill="#22D3EE" RadiusX="2" RadiusY="2"/>
+                    </Border>
+                    <TextBlock x:Name="SubDepthVal" Grid.Column="1" Grid.Row="2" Text="0.0" FontFamily="Consolas" FontSize="9.5" HorizontalAlignment="Center"/>
+                </Grid>
+
+                <StackPanel Grid.Column="3" VerticalAlignment="Center" Margin="8,0,0,0">
+                    <WrapPanel Margin="0,0,0,6">
+                        <Border x:Name="SubPillTransform" Style="{StaticResource NichePill}"><TextBlock x:Name="SubPillTransformTxt" Text="SUB:ON" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="SubPillAscend" Style="{StaticResource NichePill}"><TextBlock Text="ASCEND" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="SubPillDescend" Style="{StaticResource NichePill}"><TextBlock Text="DESCEND" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="SubPillFire" Style="{StaticResource NichePill}"><TextBlock Text="TORPEDO" Style="{StaticResource NichePillTxt}"/></Border>
+                        <Border x:Name="SubPillBoost" Style="{StaticResource NichePill}"><TextBlock Text="BOOST" Style="{StaticResource NichePillTxt}"/></Border>
+                    </WrapPanel>
+                    <TextBlock Text="Press your bound Transform button (or toggle 'Preview: Underwater' above) to transform between Road / Surface and Submerged Dive."
+                               Style="{StaticResource MutedText}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </Border>
+</UserControl>

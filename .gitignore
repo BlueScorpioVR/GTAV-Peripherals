@@ -1,0 +1,28 @@
+# Build outputs & published executables
+dist/
+app/**/bin/
+app/**/obj/
+mods/hotas/build/
+mods/openxr_recenter/build/
+mods/peripherals/GTAV_Peripherals.asi
+mods/wheel/assets/ManualTransmission/StopWheelFFB.exe
+mods/wheel/assets/ManualTransmission/WheelSetup.exe
+
+# User-local runtime settings (auto-created on first launch)
+config/app_settings.json
+
+# Visual Studio / MSBuild / IDE artifacts
+.vs/
+*.user
+*.suo
+*.pdb
+*.ipdb
+*.iobj
+*.exp
+*.ilk
+*.log
+*.tlog
+*.lastbuildstate
+*.cache
+Thumbs.db
+Desktop.ini

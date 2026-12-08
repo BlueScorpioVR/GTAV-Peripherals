@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platforms>x64</Platforms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>GTAVPeripheralsManager</AssemblyName>
+    <RootNamespace>GTAVPeripheralsManager</RootNamespace>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+  </PropertyGroup>
+
+  <!-- Native DirectInput Bridge DLL (auto-extracted when published as single-file EXE) -->
+  <ItemGroup>
+    <Content Include="..\..\mods\hotas\build\PeripheralsDI.dll" Link="PeripheralsDI.dll"
+             Condition="Exists('..\..\mods\hotas\build\PeripheralsDI.dll')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
+  <!-- Embedded Payloads for Single-Executable Distribution (Unified ASI + OpenXR Bridge + Default INIs + Assets) -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\mods\peripherals\GTAV_Peripherals.asi"
+                      Condition="Exists('..\..\mods\peripherals\GTAV_Peripherals.asi')"
+                      LogicalName="EmbeddedPayload/asi/GTAV_Peripherals.asi" />
+    <EmbeddedResource Include="..\..\mods\hotas\build\HOTAS_InputTester.exe"
+                      Condition="Exists('..\..\mods\hotas\build\HOTAS_InputTester.exe')"
+                      LogicalName="EmbeddedPayload/asi/HOTAS_InputTester.exe" />
+
+    <EmbeddedResource Include="..\..\mods\openxr_recenter\build\gtavxr_wheel_recenter.dll"
+                      Condition="Exists('..\..\mods\openxr_recenter\build\gtavxr_wheel_recenter.dll')"
+                      LogicalName="EmbeddedPayload/openxr/gtavxr_wheel_recenter.dll" />
+    <EmbeddedResource Include="..\..\mods\openxr_recenter\build\gtavxr_wheel_recenter.json"
+                      Condition="Exists('..\..\mods\openxr_recenter\build\gtavxr_wheel_recenter.json')"
+                      LogicalName="EmbeddedPayload/openxr/gtavxr_wheel_recenter.json" />
+
+    <EmbeddedResource Include="..\..\config\GTAV_Peripherals.ini"
+                      Condition="Exists('..\..\config\GTAV_Peripherals.ini')"
+                      LogicalName="EmbeddedPayload/defaults/GTAV_Peripherals.ini" />
+    <EmbeddedResource Include="..\..\config\ManualTransmission\settings_wheel.ini"
+                      Condition="Exists('..\..\config\ManualTransmission\settings_wheel.ini')"
+                      LogicalName="EmbeddedPayload/defaults/ManualTransmission/settings_wheel.ini" />
+    <EmbeddedResource Include="..\..\config\ManualTransmission\settings_general.ini"
+                      Condition="Exists('..\..\config\ManualTransmission\settings_general.ini')"
+                      LogicalName="EmbeddedPayload/defaults/ManualTransmission/settings_general.ini" />
+    <EmbeddedResource Include="..\..\config\ManualTransmission\settings_controls.ini"
+                      Condition="Exists('..\..\config\ManualTransmission\settings_controls.ini')"
+                      LogicalName="EmbeddedPayload/defaults/ManualTransmission/settings_controls.ini" />
+    <EmbeddedResource Include="..\..\config\ManualTransmission\settings_menu.ini"
+                      Condition="Exists('..\..\config\ManualTransmission\settings_menu.ini')"
+                      LogicalName="EmbeddedPayload/defaults/ManualTransmission/settings_menu.ini" />
+
+    <EmbeddedResource Include="..\..\mods\wheel\assets\ManualTransmission\**\*"
+                      Exclude="..\..\mods\wheel\assets\ManualTransmission\**\*.ini;..\..\mods\wheel\assets\ManualTransmission\**\*.log">
+      <LogicalName>EmbeddedPayload/mtassets/%(RecursiveDir)%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

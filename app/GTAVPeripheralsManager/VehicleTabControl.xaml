@@ -1,0 +1,545 @@
+<UserControl x:Class="GTAVPeripheralsManager.VehicleTabControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:m="clr-namespace:GTAVPeripheralsManager.Models">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis"/>
+    </UserControl.Resources>
+
+    <StackPanel>
+        <!-- PER-CATEGORY ENABLE & CONTROLLER ISOLATION TOGGLES -->
+        <Border Background="#111927" BorderBrush="#26354D" BorderThickness="1"
+                CornerRadius="6" Padding="12,7" Margin="0,0,0,8">
+            <WrapPanel VerticalAlignment="Center">
+                <CheckBox Content="Enable GTA Peripherals for this category"
+                          IsChecked="{Binding Enabled}" FontWeight="SemiBold" Foreground="#E2E8F0" Margin="0,2,22,2"
+                          ToolTip="Uncheck to completely hand this vehicle category back to native GTA / VR / Xbox controls with zero FFB (Pause Menu &amp; VR Recenter stay active)"/>
+                <CheckBox Content="Block VR / Xbox controllers from controlling vehicle"
+                          IsChecked="{Binding BlockOtherControllers}" IsEnabled="{Binding Enabled}"
+                          Foreground="#CBD5E1" Margin="0,2,0,2"
+                          ToolTip="When ON, VR/Xbox controllers cannot steer, accelerate, or trigger vehicle features while in the driver seat. Exit Vehicle, VR drive-by aiming/shooting, Pause Menu, and Phone still work. Passenger seat is always unrestricted."/>
+            </WrapPanel>
+        </Border>
+
+        <!-- TOP ACTION / GUIDED WIZARD / CONFLICT / COPY BAR -->
+        <Border Background="#161E2B" BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1"
+                CornerRadius="6" Padding="10,7" Margin="0,0,0,10">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="GuidedSetupBtn" Content="✨ Guided Setup Wizard" Style="{StaticResource PrimaryButton}"
+                            Padding="10,4" Margin="0,0,10,0" Click="GuidedSetup_Click"
+                            ToolTip="Step through this vehicle's controls one-by-one with Xbox defaults and cross-vehicle bindings"/>
+
+                    <Border x:Name="ConflictSummaryBadge" CornerRadius="10" Padding="9,3" Margin="0,0,10,0" BorderThickness="1"
+                            Background="#064E3B" BorderBrush="#10B981">
+                        <TextBlock x:Name="ConflictSummaryText" Text="✓ No conflicts" FontSize="11.5" FontWeight="SemiBold" Foreground="#6EE7B7"/>
+                    </Border>
+                    <TextBlock Text="Copy buttons from:" Style="{StaticResource MutedText}" Margin="0,0,6,0"/>
+                    <ComboBox x:Name="CopySourceCombo" Width="125" Margin="0,0,6,0"/>
+                    <Button Content="Copy Common" Style="{StaticResource SmallActionButton}" Click="CopyCommon_Click" Margin="0,0,4,0"/>
+                    <Button Content="Copy All" Style="{StaticResource SmallActionButton}" Click="CopyAll_Click" Margin="0,0,10,0"/>
+
+                    <!-- Plane-only VTOL Curve Toggle -->
+                    <StackPanel x:Name="VtolOptionsPanel" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
+                        <CheckBox Content="VTOL Hover=Heli" IsChecked="{Binding VtolUseHeliCurves}" Margin="0,0,6,0"/>
+                        <TextBlock Text="Nozzle:" Style="{StaticResource MutedText}" Margin="0,0,3,0"/>
+                        <TextBox Width="42" Text="{Binding VtolNozzleThreshold, StringFormat=0.00}"/>
+                    </StackPanel>
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button Content="Clear Vehicle" Style="{StaticResource SmallActionButton}" Click="ClearVehicle_Click"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- GRAPHICAL TUNING DECK: STEERING LOCK + SINGLE-AXIS THRUSTER + BICYCLE PUMP + CURVE INSPECTOR -->
+        <Grid Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="320"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- CARD A: GRAPHICAL STEERING LOCK / SENSITIVITY -->
+            <GroupBox x:Name="SteerLockCard" Grid.Column="0" Header="Steering Lock &amp; Sensitivity" Width="320" Margin="0,0,10,0">
+                <StackPanel>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="86"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Canvas x:Name="SteerArcCanvas" Grid.Column="0" Width="80" Height="80" HorizontalAlignment="Left"/>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="6,0,0,0">
+                            <TextBlock Text="{Binding SteerLockSummary}" FontWeight="SemiBold" FontSize="12" Foreground="#38BDF8" TextWrapping="Wrap"/>
+                            <TextBlock x:Name="SteerLiveRatioText" Text="Hw: 900° -> Eff: 0%" Style="{StaticResource MutedText}" FontFamily="Consolas" Margin="0,3,0,4"/>
+                            <Slider Minimum="60" Maximum="900" TickFrequency="10" IsSnapToTickEnabled="True"
+                                    Value="{Binding SteerLockDegrees, UpdateSourceTrigger=PropertyChanged}"/>
+                        </StackPanel>
+                    </Grid>
+                    <WrapPanel>
+                        <Button Content="90°" Tag="90" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                        <Button Content="180° (Bike)" Tag="180" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                        <Button Content="270°" Tag="270" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                        <Button Content="360°" Tag="360" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                        <Button Content="540°" Tag="540" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                        <Button Content="720° (Car)" Tag="720" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                        <Button Content="900°" Tag="900" Style="{StaticResource SmallActionButton}" Click="SteerLockPreset_Click"/>
+                    </WrapPanel>
+
+                    <!-- 3-Way Transmission Drive Mode Selector (Road-Capable Vehicles) -->
+                    <StackPanel x:Name="DriveModePanel" Visibility="Collapsed" Margin="0,8,0,0">
+                        <Border Height="1" Background="#293548" Margin="0,0,0,7"/>
+                        <DockPanel Margin="0,0,0,4">
+                            <TextBlock Text="DRIVE MODE:" FontSize="10.5" FontWeight="Bold" Foreground="#94A3B8"/>
+                            <TextBlock Text="{Binding DriveModeSummary}" DockPanel.Dock="Right" FontSize="10.5" FontWeight="SemiBold" Foreground="#34D399" HorizontalAlignment="Right"/>
+                        </DockPanel>
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="DriveArcadeRadio" Content="Arcade" IsChecked="{Binding IsDriveArcade}"
+                                         ToolTip="Gas + Brake only (hold brake pedal to reverse, shift paddles free for brakes)"/>
+                            <RadioButton x:Name="DriveAutoRadio" Content="Automatic" IsChecked="{Binding IsDriveAutomatic}"
+                                         ToolTip="Shift paddles toggle R / N / D while forward gears auto-shift (hybrids auto-select Drive on land)"/>
+                            <RadioButton x:Name="DriveManualRadio" Content="Manual" IsChecked="{Binding IsDriveManual}"
+                                         ToolTip="Full sequential/H-pattern manual transmission"/>
+                        </UniformGrid>
+                    </StackPanel>
+                </StackPanel>
+            </GroupBox>
+
+            <!-- CARD B + C STACK: SINGLE-AXIS COMBINED THROTTLE/BRAKE + BICYCLE PUMP -->
+            <StackPanel Grid.Column="1" Margin="0,0,10,0">
+                <!-- SINGLE-AXIS COMBINED THROTTLE & BRAKE/REVERSE (ALL VEHICLES!) -->
+                <GroupBox Header="Single-Axis Combined Gas &amp; Brake/Reverse (HOTAS Thruster for Any Vehicle)">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <WrapPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                                <Border Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="7,2" Margin="0,0,8,0">
+                                    <TextBlock x:Name="SingleAxisBindLabel" Text="Unbound" FontFamily="Consolas" FontWeight="Bold" Foreground="#38BDF8"/>
+                                </Border>
+                                <Button Content="🎯 Bind Thruster Axis" Style="{StaticResource PrimaryButton}" Padding="8,2" FontSize="11"
+                                        Click="BindSingleAxis_Click" Margin="0,0,4,0"/>
+                                <Button Content="Clear" Style="{StaticResource SmallActionButton}" Click="ClearSingleAxis_Click" Margin="0,0,8,0"/>
+                                <CheckBox Content="Invert Axis" IsChecked="{Binding SingleAxisInvert, UpdateSourceTrigger=PropertyChanged}"
+                                          Margin="0,0,10,0" VerticalAlignment="Center"
+                                          ToolTip="Invert the thruster lever direction (flip which end accelerates vs brakes/reverses)"/>
+                                <CheckBox Content="Enable Reverse / Airbrake Zone" IsChecked="{Binding SingleAxisRevEnabled}" VerticalAlignment="Center"/>
+                            </WrapPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock x:Name="SingleAxisRevOutText" Text="REV 0%" FontFamily="Consolas" FontWeight="Bold" Foreground="#F87171" Margin="0,0,10,0"/>
+                                <TextBlock x:Name="SingleAxisFwdOutText" Text="FWD 0%" FontFamily="Consolas" FontWeight="Bold" Foreground="#34D399"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Visual Zone Bar + Live Caret -->
+                        <Border Background="#0D131D" BorderBrush="#334155" BorderThickness="1" CornerRadius="4" Padding="3" Margin="0,0,0,6">
+                            <Canvas x:Name="SingleAxisZoneCanvas" Height="24" ClipToBounds="True"/>
+                        </Border>
+
+                        <!-- Sliders for Thresholds & Curves -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="12"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid Grid.Column="0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="90"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="42"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Idle Center:" Style="{StaticResource MutedText}"/>
+                                <Slider Grid.Row="0" Grid.Column="1" Minimum="0.10" Maximum="0.90" TickFrequency="0.01" IsSnapToTickEnabled="True"
+                                        Value="{Binding SingleAxisCenter, UpdateSourceTrigger=PropertyChanged}"/>
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding SingleAxisCenter, StringFormat=0.00}" FontFamily="Consolas" HorizontalAlignment="Right"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Fwd Curve:" Style="{StaticResource MutedText}"/>
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.20" Maximum="3.50" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                        Value="{Binding SingleAxisFwdCurve, UpdateSourceTrigger=PropertyChanged}"/>
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding SingleAxisFwdCurve, StringFormat=0.00}" FontFamily="Consolas" HorizontalAlignment="Right"/>
+                            </Grid>
+                            <Grid Grid.Column="2">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="90"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="42"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="Idle Deadband:" Style="{StaticResource MutedText}"/>
+                                <Slider Grid.Row="0" Grid.Column="1" Minimum="0.00" Maximum="0.25" TickFrequency="0.01" IsSnapToTickEnabled="True"
+                                        Value="{Binding SingleAxisDeadband, UpdateSourceTrigger=PropertyChanged}"/>
+                                <TextBlock Grid.Row="0" Grid.Column="2" Text="{Binding SingleAxisDeadband, StringFormat=±0.00}" FontFamily="Consolas" HorizontalAlignment="Right"/>
+
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="Rev Strength:" Style="{StaticResource MutedText}"/>
+                                <Slider Grid.Row="1" Grid.Column="1" Minimum="0.00" Maximum="1.00" TickFrequency="0.05" IsSnapToTickEnabled="True"
+                                        Value="{Binding SingleAxisRevMax, UpdateSourceTrigger=PropertyChanged}"/>
+                                <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding SingleAxisRevMax, StringFormat=0.00}" FontFamily="Consolas" HorizontalAlignment="Right"/>
+                            </Grid>
+                        </Grid>
+                    </StackPanel>
+                </GroupBox>
+
+                <!-- BICYCLE-ONLY: 2-PEDAL ALTERNATING PUMP TO ACCELERATE -->
+                <GroupBox x:Name="BicyclePumpCard" Visibility="Collapsed" Header="Bicycle 2-Pedal Pump to Accelerate (Alternate Left &amp; Right Pedals)">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                            <CheckBox DockPanel.Dock="Left" Content="Enable 2-Pedal Alternating Pump Mode" IsChecked="{Binding BicyclePumpMode}" FontWeight="SemiBold"
+                                      ToolTip="Fast or overlapping alternating pedal strokes re-arm automatically and smoothly cap GTA V sprint pulses with no speed penalty"/>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Button Content="🎯 Bind Left Foot" Style="{StaticResource SmallActionButton}" Click="BindBikeLeft_Click" Margin="0,0,4,0"/>
+                                <Button Content="🎯 Bind Right Foot" Style="{StaticResource SmallActionButton}" Click="BindBikeRight_Click"/>
+                            </StackPanel>
+                        </DockPanel>
+                        <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="1.2*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <DockPanel><TextBlock Text="Left Pedal" FontSize="10.5"/><TextBlock x:Name="BikePumpLeftPct" DockPanel.Dock="Right" Text="0%" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/></DockPanel>
+                                <ProgressBar x:Name="BikePumpLeftBar" Minimum="0" Maximum="1" Height="12" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <DockPanel><TextBlock Text="Right Pedal" FontSize="10.5"/><TextBlock x:Name="BikePumpRightPct" DockPanel.Dock="Right" Text="0%" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/></DockPanel>
+                                <ProgressBar x:Name="BikePumpRightBar" Minimum="0" Maximum="1" Height="12" Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="4">
+                                <DockPanel>
+                                    <TextBlock x:Name="BikePumpCadenceText" Text="Cadence: 0.0 Hz" FontSize="10.5" FontWeight="SemiBold" Foreground="#34D399"/>
+                                    <TextBlock x:Name="BikePumpSprintTag" DockPanel.Dock="Right" Text="SPRINT" FontFamily="Consolas" FontSize="10" FontWeight="Bold" Foreground="#64748B" HorizontalAlignment="Right"/>
+                                </DockPanel>
+                                <ProgressBar x:Name="BikePumpOutBar" Minimum="0" Maximum="1" Height="12" Margin="0,2,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="75"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="85"/><ColumnDefinition Width="*"/><ColumnDefinition Width="44"/>
+                                <ColumnDefinition Width="10"/>
+                                <ColumnDefinition Width="78"/><ColumnDefinition Width="*"/><ColumnDefinition Width="40"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="Threshold:" Style="{StaticResource MutedText}"/>
+                            <Slider Grid.Column="1" Minimum="0.10" Maximum="0.80" TickFrequency="0.02" IsSnapToTickEnabled="True" Value="{Binding BicyclePumpThreshold, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Grid.Column="2" Text="{Binding BicyclePumpThreshold, StringFormat=0.00}" FontFamily="Consolas"/>
+
+                            <TextBlock Grid.Column="4" Text="Sprint (Hz):" Style="{StaticResource MutedText}"/>
+                            <Slider Grid.Column="5" Minimum="1.0" Maximum="5.5" TickFrequency="0.1" IsSnapToTickEnabled="True" Value="{Binding BicyclePumpSprintCadence, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Grid.Column="6" Text="{Binding BicyclePumpSprintCadence, StringFormat=0.0}" FontFamily="Consolas"/>
+
+                            <TextBlock Grid.Column="8" Text="Coast (s):" Style="{StaticResource MutedText}"/>
+                            <Slider Grid.Column="9" Minimum="0.25" Maximum="2.5" TickFrequency="0.05" IsSnapToTickEnabled="True" Value="{Binding BicyclePumpDecaySeconds, UpdateSourceTrigger=PropertyChanged}"/>
+                            <TextBlock Grid.Column="10" Text="{Binding BicyclePumpDecaySeconds, StringFormat=0.00}" FontFamily="Consolas"/>
+                        </Grid>
+                    </StackPanel>
+                </GroupBox>
+            </StackPanel>
+
+            <!-- CARD D: SELECTED AXIS VISUAL CURVE & SLIDER TUNER -->
+            <GroupBox Grid.Column="2" Header="Selected Axis Curve Inspector" Margin="0">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,6">
+                        <TextBlock x:Name="InspectorTitleText" Text="Select any axis row below" FontWeight="Bold" FontSize="12" Foreground="#38BDF8"/>
+                        <Button x:Name="InspectorCaptureBtn" DockPanel.Dock="Right" Content="Capture" Style="{StaticResource SmallActionButton}"
+                                Click="InspectorCapture_Click" HorizontalAlignment="Right"/>
+                    </DockPanel>
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="126"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Border Grid.Column="0" Background="#0D131D" BorderBrush="#2D3A4F" BorderThickness="1" CornerRadius="4" Padding="4">
+                            <Canvas x:Name="InspectorCurveCanvas" Width="114" Height="84" ClipToBounds="True"/>
+                        </Border>
+                        <Grid Grid.Column="1" Margin="8,0,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="42"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="34"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="Auto"/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Grid.Row="0" Grid.Column="0" Text="DZ" Style="{StaticResource MutedText}"/>
+                            <Slider x:Name="InspDzSlider" Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="0.50" TickFrequency="0.01" IsSnapToTickEnabled="True" ValueChanged="InspSlider_ValueChanged"/>
+                            <TextBlock x:Name="InspDzVal" Grid.Row="0" Grid.Column="2" Text="0.00" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+
+                            <TextBlock Grid.Row="1" Grid.Column="0" Text="Curve" Style="{StaticResource MutedText}"/>
+                            <Slider x:Name="InspCurveSlider" Grid.Row="1" Grid.Column="1" Minimum="0.2" Maximum="3.5" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="InspSlider_ValueChanged"/>
+                            <TextBlock x:Name="InspCurveVal" Grid.Row="1" Grid.Column="2" Text="1.00" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+
+                            <TextBlock Grid.Row="2" Grid.Column="0" Text="Sens" Style="{StaticResource MutedText}"/>
+                            <Slider x:Name="InspSensSlider" Grid.Row="2" Grid.Column="1" Minimum="0.1" Maximum="3.0" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="InspSlider_ValueChanged"/>
+                            <TextBlock x:Name="InspSensVal" Grid.Row="2" Grid.Column="2" Text="1.00" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+
+                            <TextBlock Grid.Row="3" Grid.Column="0" Text="Max" Style="{StaticResource MutedText}"/>
+                            <Slider x:Name="InspMaxSlider" Grid.Row="3" Grid.Column="1" Minimum="0.1" Maximum="1.5" TickFrequency="0.05" IsSnapToTickEnabled="True" ValueChanged="InspSlider_ValueChanged"/>
+                            <TextBlock x:Name="InspMaxVal" Grid.Row="3" Grid.Column="2" Text="1.00" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+                        </Grid>
+                    </Grid>
+                    <WrapPanel>
+                        <CheckBox x:Name="InspInvertCheck" Content="Invert Axis" Checked="InspInvert_Changed" Unchecked="InspInvert_Changed" Margin="0,0,12,0"/>
+                        <Button Content="Swap Min/Max" Style="{StaticResource SmallActionButton}" Click="InspSwap_Click" Margin="0,0,6,0"/>
+                        <Button Content="Clear" Style="{StaticResource SmallActionButton}" Click="InspClear_Click"/>
+                    </WrapPanel>
+                </StackPanel>
+            </GroupBox>
+        </Grid>
+
+        <!-- AXES DATA GRID (ALL DEVICES FREEFORM, STATE-SCOPED, INLINE CONFLICTS + LIVE METER) -->
+        <GroupBox Header="Axes (Any Connected Device D0..D15 • Select a row to tune graphically above)">
+            <DataGrid x:Name="AxesGrid" ItemsSource="{Binding Axes}" AutoGenerateColumns="False"
+                      CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column"
+                      GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#232E40"
+                      Background="{StaticResource BgInput}" Foreground="{StaticResource TextPrimary}"
+                      BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1"
+                      RowBackground="#141B26" AlternatingRowBackground="#17202D"
+                      MaxHeight="270" SelectionMode="Single" SelectionChanged="AxesGrid_SelectionChanged">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasConflict}" Value="True">
+                                <Setter Property="Background" Value="#362209"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Axis Function" Binding="{Binding DisplayNameWithAlt, Mode=OneWay}" IsReadOnly="True" Width="178">
+                        <DataGridTextColumn.ElementStyle>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                <Setter Property="VerticalAlignment" Value="Center"/>
+                                <Setter Property="Margin" Value="4,0"/>
+                            </Style>
+                        </DataGridTextColumn.ElementStyle>
+                    </DataGridTextColumn>
+
+                    <DataGridTemplateColumn Header="Conflict" Width="150">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Border Visibility="{Binding HasConflict, Converter={StaticResource BoolToVis}}"
+                                        Background="#452708" BorderBrush="#F59E0B" BorderThickness="1"
+                                        CornerRadius="4" Padding="5,1" Margin="2,1" ToolTip="{Binding ConflictText}">
+                                    <TextBlock Text="{Binding ConflictText}" Foreground="#FDE68A" FontSize="10.5" FontWeight="SemiBold"
+                                               TextTrimming="CharacterEllipsis"/>
+                                </Border>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTemplateColumn Header="State" Width="92">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <ComboBox ItemsSource="{x:Static m:AxisBindingRow.StateModeOptions}"
+                                          SelectedItem="{Binding StateMode, UpdateSourceTrigger=PropertyChanged}"
+                                          FontSize="11.5" Padding="4,1" Margin="1"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTemplateColumn Header="Device" Width="74">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <ComboBox ItemsSource="{x:Static m:AxisBindingRow.DeviceSlotOptions}"
+                                          SelectedItem="{Binding DeviceTag, UpdateSourceTrigger=PropertyChanged}"
+                                          FontSize="11.5" Padding="4,1" Margin="1"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTemplateColumn Header="Axis" Width="80">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <ComboBox ItemsSource="{x:Static m:AxisBindingRow.AxisNameOptions}"
+                                          SelectedItem="{Binding AxisName, UpdateSourceTrigger=PropertyChanged}"
+                                          FontSize="11.5" Padding="4,1" Margin="1"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTemplateColumn Header="Live Meter" Width="118">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Grid Margin="4,0">
+                                    <ProgressBar Minimum="0" Maximum="1" Value="{Binding LiveMeter01, Mode=OneWay}" Height="12"/>
+                                    <TextBlock Text="{Binding LiveValueText, Mode=OneWay}" FontFamily="Consolas" FontSize="9.5"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#FFFFFF"/>
+                                </Grid>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTextColumn Header="Min" Binding="{Binding MinRaw, UpdateSourceTrigger=LostFocus}" Width="54"/>
+                    <DataGridTextColumn Header="Max" Binding="{Binding MaxRaw, UpdateSourceTrigger=LostFocus}" Width="54"/>
+
+                    <DataGridTemplateColumn Header="Inv" Width="36">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <CheckBox IsChecked="{Binding Invert, UpdateSourceTrigger=PropertyChanged}" HorizontalAlignment="Center"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+
+                    <DataGridTextColumn Header="DZ" Binding="{Binding Deadzone, StringFormat=0.00, UpdateSourceTrigger=LostFocus}" Width="44"/>
+                    <DataGridTextColumn Header="Curve" Binding="{Binding Curve, StringFormat=0.00, UpdateSourceTrigger=LostFocus}" Width="46"/>
+
+                    <DataGridTemplateColumn Header="Bind Actions" Width="216">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="Capture" Style="{StaticResource PrimaryButton}" Padding="6,2" FontSize="11"
+                                            Tag="{Binding}" Click="CaptureAxis_Click" Margin="1,1,3,1"/>
+                                    <Button Content="+ Alt" Tag="{Binding}" Click="AddAlternateAxis_Click"
+                                            ToolTip="Add another physical axis to this action">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsAlternate}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="Swap" Style="{StaticResource SmallActionButton}"
+                                            Tag="{Binding}" Click="SwapAxisRange_Click" ToolTip="Swap Min/Max pedal polarity"/>
+                                    <Button Content="Clear" Style="{StaticResource SmallActionButton}"
+                                            Tag="{Binding}" Click="ClearAxis_Click"/>
+                                    <Button Content="✕" Tag="{Binding}" Click="RemoveAlternateAxis_Click"
+                                            ToolTip="Remove this alternate axis binding">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SmallActionButton}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsAlternate}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+        </GroupBox>
+
+        <!-- BUTTONS, POV HATS & VEHICLE FUNCTIONS (FREEFORM UNIFIED GRID) -->
+        <GroupBox Header="Buttons, POV Hats &amp; Vehicle Functions (Treats POV0..3 Hats &amp; Buttons Identically — D0:1, D0:POV0_Up, Chords D0:3+D0:4)">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="Category:" Style="{StaticResource MutedText}" Margin="0,0,6,0"/>
+                        <ComboBox x:Name="CategoryFilterCombo" Width="170" SelectionChanged="FilterChanged" Margin="0,0,12,0"/>
+                        <TextBlock Text="Search:" Style="{StaticResource MutedText}" Margin="0,0,6,0"/>
+                        <TextBox x:Name="SearchBox" Width="220" TextChanged="FilterChanged" Margin="0,0,10,0"/>
+                        <CheckBox x:Name="BoundOnlyCheck" Content="Bound Only" Checked="FilterChanged" Unchecked="FilterChanged"/>
+                    </StackPanel>
+                    <TextBlock DockPanel.Dock="Right" Text="Click Capture &amp; press ANY button or POV hat on ANY device"
+                               Style="{StaticResource MutedText}" HorizontalAlignment="Right"/>
+                </DockPanel>
+
+                <DataGrid x:Name="ActionsGrid" AutoGenerateColumns="False"
+                          CanUserAddRows="False" CanUserDeleteRows="False" HeadersVisibility="Column"
+                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#232E40"
+                          Background="{StaticResource BgInput}" Foreground="{StaticResource TextPrimary}"
+                          BorderBrush="{StaticResource BorderBrushSubtle}" BorderThickness="1"
+                          RowBackground="#141B26" AlternatingRowBackground="#17202D"
+                          MaxHeight="380" SelectionMode="Single">
+                    <DataGrid.RowStyle>
+                        <Style TargetType="DataGridRow">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasConflict}" Value="True">
+                                    <Setter Property="Background" Value="#362209"/>
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsActiveLive}" Value="True">
+                                    <Setter Property="Background" Value="#0A3A2D"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.RowStyle>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Category" Binding="{Binding Category, Mode=OneWay}" IsReadOnly="True" Width="138">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="#94A3B8"/>
+                                    <Setter Property="FontSize" Value="11"/>
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="4,0"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTextColumn Header="Function" Binding="{Binding DisplayName, Mode=OneWay}" IsReadOnly="True" Width="210">
+                            <DataGridTextColumn.ElementStyle>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                    <Setter Property="Margin" Value="4,0"/>
+                                </Style>
+                            </DataGridTextColumn.ElementStyle>
+                        </DataGridTextColumn>
+
+                        <DataGridTemplateColumn Header="Conflict" Width="210">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Visibility="{Binding HasConflict, Converter={StaticResource BoolToVis}}"
+                                            Background="#452708" BorderBrush="#F59E0B" BorderThickness="1"
+                                            CornerRadius="4" Padding="6,1" Margin="2,1" ToolTip="{Binding ConflictText}">
+                                        <TextBlock Text="{Binding ConflictText}" Foreground="#FDE68A" FontSize="10.5" FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"/>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="Binding (Button / POV Hat / Chord)" Width="*">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBox Text="{Binding ChordText, UpdateSourceTrigger=LostFocus}"
+                                             FontFamily="Consolas" FontSize="11.5" Padding="5,2" Margin="2,1"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+
+                        <DataGridTemplateColumn Header="Assign" Width="246">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="Capture" Style="{StaticResource PrimaryButton}" Padding="7,2" FontSize="11"
+                                                Tag="{Binding}" Click="CaptureAction_Click" Margin="1,1,3,1"/>
+                                        <Button Content="+ Add" Style="{StaticResource SmallActionButton}"
+                                                Tag="{Binding}" Click="AddAction_Click"
+                                                ToolTip="Add another button or POV binding without replacing existing"/>
+                                        <Button Content="+ Chord" Style="{StaticResource SmallActionButton}"
+                                                Tag="{Binding}" Click="CaptureActionChord_Click"
+                                                ToolTip="Hold 2 buttons or Button + POV together"/>
+                                        <Button Content="Clear" Style="{StaticResource SmallActionButton}"
+                                                Tag="{Binding}" Click="ClearAction_Click"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+        </GroupBox>
+    </StackPanel>
+</UserControl>

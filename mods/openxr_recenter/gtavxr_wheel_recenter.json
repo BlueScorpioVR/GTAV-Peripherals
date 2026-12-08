@@ -1,0 +1,14 @@
+{
+  "file_format_version": "1.0.0",
+  "api_layer": {
+    "name": "XR_APILAYER_GTAVXR_wheel_recenter",
+    "library_path": ".\\gtavxr_wheel_recenter.dll",
+    "api_version": "1.0",
+    "implementation_version": "2",
+    "description": "Triggers GTAVXR native R3+L3 recenter shortcut from Wheel and HOTAS buttons without VR menu macros",
+    "functions": {
+      "xrNegotiateLoaderApiLayerInterface": "xrNegotiateLoaderApiLayerInterface"
+    },
+    "disable_environment": "DISABLE_XR_APILAYER_GTAVXR_WHEEL_RECENTER"
+  }
+}
