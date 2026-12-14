@@ -1,8 +1,23 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace FreeformEngine {
+
+// Per-category Force Feedback tuning (automatically inherits Car settings for Flying/Sub cars in Ground mode)
+struct FreeformFfbProfile {
+    bool  enabled   = true;
+    float intensity = 1.0f;
+    float grip      = 1.0f;
+    float skid      = 1.0f;
+    float idle      = 1.0f;
+    float rev       = 1.0f;
+    float shiftKick = 1.0f;
+    float detail    = 1.0f;
+    float crash     = 1.0f;
+    float damper    = 1.0f;
+};
 
 bool Init();
 void Shutdown();
@@ -40,5 +55,12 @@ int GetActiveDriveMode();
 
 // True once when a FlyingHybrid transitions Air -> Ground so transmission drops into Drive
 bool ConsumeForceDriveOnLand();
+
+// Returns the active per-category Force Feedback profile (with Car-mode inheritance for Flying/Sub hybrids)
+bool GetActiveFfbProfile(FreeformFfbProfile& out);
+
+// Exposes user-configured or auto-detected FFB target wheel & polarity from GTAV_Peripherals.ini
+bool GetPreferredFfbTarget(std::string& outGuid, std::string& outName, std::string& outAxis, bool& outInvert);
+bool IsFfbInverted();
 
 }  // namespace FreeformEngine

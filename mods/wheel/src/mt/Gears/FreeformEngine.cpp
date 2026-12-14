@@ -91,6 +91,8 @@ float g_hoverHoldZ = 0.f;
 Vehicle g_hoverHoldVeh = 0;
 bool g_curCategoryEnabled = true;
 bool g_curBlockOtherControllers = true;
+FreeformEngine::FreeformFfbProfile g_curFfbProfile{};
+bool g_ffbInverted = false;
 
 // Live action state & edge tracking
 bool g_prevAct[gp::A_Count] = {};
@@ -524,6 +526,34 @@ bool ConsumeForceDriveOnLand() {
     return v;
 }
 
+bool GetActiveFfbProfile(FreeformFfbProfile& out) {
+    if (!IsActive() || !g_hasControlVeh) return false;
+    out = g_curFfbProfile;
+    return true;
+}
+
+bool GetPreferredFfbTarget(std::string& outGuid, std::string& outName, std::string& outAxis, bool& outInvert) {
+    if (!IsActive()) return false;
+    std::lock_guard<std::mutex> lk(g_cfgMtx);
+    outGuid = g_cfg.ffbDeviceGuid;
+    outName = g_cfg.ffbDeviceName;
+    outAxis = g_cfg.ffbAxis.empty() ? "lX" : g_cfg.ffbAxis;
+    outInvert = g_cfg.ffbInvert;
+    // If no explicit FFB device override is set, prefer the device slot bound to Car Steering (e.g. D1)
+    if (outGuid.empty() && outName.empty()) {
+        const auto& carSteer = g_cfg.vehicles[static_cast<int>(gp::VehicleKind::Car)].axes[gp::AS_Steer];
+        if (!carSteer.empty() && carSteer[0].devSlot >= 0 && carSteer[0].devSlot < gp::kMaxDevices) {
+            outGuid = g_cfg.devices[carSteer[0].devSlot].guid;
+            outName = g_cfg.devices[carSteer[0].devSlot].name;
+        }
+    }
+    return true;
+}
+
+bool IsFfbInverted() {
+    return IsActive() && g_ffbInverted;
+}
+
 void SyncToCarControls() {
     if (!IsActive()) return;
     CheckReloadIni(false);
@@ -569,6 +599,25 @@ void SyncToCarControls() {
     g_curCategoryEnabled = vp.enabled;
     g_curBlockOtherControllers = vp.blockOtherControllers;
     g_curDriveMode = vp.driveMode;
+    g_ffbInverted = cfg.ffbInvert;
+
+    // Hover cars & Sub-cars automatically inherit Cars & Trucks FFB settings while driving in Ground / Car mode
+    const bool inheritCarFfb =
+        (g_curKind == gp::VehicleKind::FlyingHybrid || g_curKind == gp::VehicleKind::Submarine) &&
+        g_curStateMode == gp::AxisStateMode::Ground;
+    const auto& srcFfb = inheritCarFfb
+        ? cfg.vehicles[static_cast<int>(gp::VehicleKind::Car)].ffb
+        : vp.ffb;
+    g_curFfbProfile.enabled   = srcFfb.enabled;
+    g_curFfbProfile.intensity = srcFfb.intensity;
+    g_curFfbProfile.grip      = srcFfb.grip;
+    g_curFfbProfile.skid      = srcFfb.skid;
+    g_curFfbProfile.idle      = srcFfb.idle;
+    g_curFfbProfile.rev       = srcFfb.rev;
+    g_curFfbProfile.shiftKick = srcFfb.shiftKick;
+    g_curFfbProfile.detail    = srcFfb.detail;
+    g_curFfbProfile.crash     = srcFfb.crash;
+    g_curFfbProfile.damper    = srcFfb.damper;
     bool vtolHover = (g_curKind == gp::VehicleKind::Plane) && std::isfinite(nozzle) &&
                      nozzle >= vp.vtolNozzleThreshold && nozzle <= 1.05f;
 

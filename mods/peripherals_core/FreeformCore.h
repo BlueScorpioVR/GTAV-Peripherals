@@ -734,9 +734,48 @@ struct DeviceSlotCfg {
     std::string guid;
 };
 
+// Per-category Force Feedback tuning (Overall Intensity + Advanced Action Multipliers, 0.0 .. 2.0)
+struct VehicleFfbCfg {
+    bool  enabled    = true;
+    float intensity  = 1.00f;  // Overall category FFB scale (0..2 = 0%..200%)
+    bool  advanced   = false;  // UI state: show/hide advanced action sliders
+    float grip       = 1.00f;  // Cornering SAT / Rudder drag / Aero G-load / Cyclic load
+    float skid       = 1.00f;  // Tire skidding slip vibration / Air turbulence & stall buffeting
+    float idle       = 1.00f;  // Stationary engine idle thrum
+    float rev        = 1.00f;  // Engine revving harmonic / Jet thrust hum / Rotor RPM vibration
+    float shiftKick  = 1.00f;  // Gear-shift torque kick & rev-limiter bounce (Cars & Motorcycles)
+    float detail     = 1.00f;  // Road & suspension detail / Waves lapping chop (Boats) / Water breach (Subs)
+    float crash      = 1.00f;  // Crashing, wake slam & collision impacts
+    float damper     = 1.00f;  // Steering wheel weight / friction damper
+};
+
+inline VehicleFfbCfg DefaultVehicleFfb(VehicleKind vk) {
+    VehicleFfbCfg f{};
+    switch (vk) {
+        case VehicleKind::Car:          f.intensity = 1.25f; break;
+        case VehicleKind::Motorcycle:   f.intensity = 1.35f; break;
+        case VehicleKind::Bicycle:      f.intensity = 0.75f; break;
+        case VehicleKind::Plane:        f.intensity = 1.25f; break;
+        case VehicleKind::Helicopter:   f.intensity = 1.25f; break;
+        case VehicleKind::FlyingHybrid: f.intensity = 1.20f; break;
+        case VehicleKind::Boat:         f.intensity = 1.35f; break;
+        case VehicleKind::Submarine:
+            f.intensity = 1.20f;
+            f.grip = 0.00f;     // Zero continuous underwater drag by default
+            f.damper = 0.00f;
+            f.rev = 0.40f;      // Subtle rocket-boost / propeller thruster rumble
+            f.detail = 1.25f;   // Water surface breach & plunge splash
+            f.crash = 1.25f;    // Underwater hull collisions
+            break;
+        default: break;
+    }
+    return f;
+}
+
 struct VehicleProfileCfg {
     bool enabled = true;
     bool blockOtherControllers = true;
+    VehicleFfbCfg ffb{};
     std::vector<AxisBinding> axes[AS_Count];
     std::vector<Chord> buttons[A_Count];
     bool vtolUseHeliCurves = true;
@@ -771,6 +810,10 @@ struct PeripheralsConfig {
     int pollIntervalMs = 4;
     int rescanSeconds = 3;
     float hardwareWheelLockDeg = 900.0f;
+    bool ffbInvert = false;
+    std::string ffbAxis = "lX";
+    std::string ffbDeviceName;
+    std::string ffbDeviceGuid;
 
     // [Hud] Center-Vision HUD & All-Feature Toggle Notifications
     bool showExitTimerHud = true;
@@ -855,6 +898,10 @@ inline bool LoadPeripheralsConfig(const std::string& path, PeripheralsConfig& ou
     c.pollIntervalMs = (std::max)(1, (std::min)(50, ini.GetInt("General", "PollIntervalMs", c.pollIntervalMs)));
     c.rescanSeconds = (std::max)(1, (std::min)(30, ini.GetInt("General", "RescanSeconds", c.rescanSeconds)));
     c.hardwareWheelLockDeg = Clamp(ini.GetFloat("General", "HardwareWheelLockDegrees", c.hardwareWheelLockDeg), 180.f, 1080.f);
+    c.ffbInvert = ini.GetBool("General", "FfbInvert", c.ffbInvert);
+    c.ffbAxis = ini.Get("General", "FfbAxis", c.ffbAxis);
+    c.ffbDeviceName = ini.Get("General", "FfbDeviceName", "");
+    c.ffbDeviceGuid = ini.Get("General", "FfbDeviceGuid", "");
 
     c.showExitTimerHud = ini.GetBool("Hud", "ShowExitTimerHud", c.showExitTimerHud);
     c.exitHoldSeconds = Clamp(ini.GetFloat("Hud", "ExitHoldSeconds", c.exitHoldSeconds), 0.f, 10.f);
@@ -896,6 +943,18 @@ inline bool LoadPeripheralsConfig(const std::string& path, PeripheralsConfig& ou
         VehicleProfileCfg& vp = c.vehicles[vkIdx];
         vp.enabled = ini.GetBool(sec, "Enabled", true);
         vp.blockOtherControllers = ini.GetBool(sec, "BlockOtherControllers", true);
+        VehicleFfbCfg defFfb = DefaultVehicleFfb(vk);
+        vp.ffb.enabled   = ini.GetBool(sec, "FfbEnabled", defFfb.enabled);
+        vp.ffb.intensity = Clamp(ini.GetFloat(sec, "FfbIntensity", defFfb.intensity), 0.0f, 2.0f);
+        vp.ffb.advanced  = ini.GetBool(sec, "FfbAdvanced", defFfb.advanced);
+        vp.ffb.grip      = Clamp(ini.GetFloat(sec, "FfbGrip", defFfb.grip), 0.0f, 2.0f);
+        vp.ffb.skid      = Clamp(ini.GetFloat(sec, "FfbSkid", defFfb.skid), 0.0f, 2.0f);
+        vp.ffb.idle      = Clamp(ini.GetFloat(sec, "FfbIdle", defFfb.idle), 0.0f, 2.0f);
+        vp.ffb.rev       = Clamp(ini.GetFloat(sec, "FfbRev", defFfb.rev), 0.0f, 2.0f);
+        vp.ffb.shiftKick = Clamp(ini.GetFloat(sec, "FfbShiftKick", defFfb.shiftKick), 0.0f, 2.0f);
+        vp.ffb.detail    = Clamp(ini.GetFloat(sec, "FfbDetail", defFfb.detail), 0.0f, 2.0f);
+        vp.ffb.crash     = Clamp(ini.GetFloat(sec, "FfbCrash", defFfb.crash), 0.0f, 2.0f);
+        vp.ffb.damper    = Clamp(ini.GetFloat(sec, "FfbDamper", defFfb.damper), 0.0f, 2.0f);
         vp.vtolUseHeliCurves = ini.GetBool(sec, "VtolUseHeliCurves", vp.vtolUseHeliCurves);
         vp.vtolNozzleThreshold = Clamp(ini.GetFloat(sec, "VtolNozzleThreshold", vp.vtolNozzleThreshold), 0.05f, 1.0f);
         vp.driveMode = ParseDriveMode(ini.Get(sec, "DriveMode", ""), DefaultDriveMode(vk));

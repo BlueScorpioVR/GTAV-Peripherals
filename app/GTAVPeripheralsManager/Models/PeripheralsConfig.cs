@@ -364,6 +364,169 @@ public sealed class VehicleProfileModel : ObservableObject
     private float _vtolNozzleThreshold = 0.50f;
     public float VtolNozzleThreshold { get => _vtolNozzleThreshold; set { if (SetField(ref _vtolNozzleThreshold, Math.Clamp(value, 0.05f, 1.0f))) Changed?.Invoke(); } }
 
+    // Per-vehicle Force Feedback (Overall Intensity + Expandable Advanced Action Multipliers, 0.0 .. 2.0)
+    private bool _ffbEnabled = true;
+    public bool FfbEnabled { get => _ffbEnabled; set { if (SetField(ref _ffbEnabled, value)) Changed?.Invoke(); } }
+
+    private float _ffbIntensity = 1.00f;
+    public float FfbIntensity { get => _ffbIntensity; set { if (SetField(ref _ffbIntensity, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private bool _ffbAdvanced;
+    public bool FfbAdvanced { get => _ffbAdvanced; set { if (SetField(ref _ffbAdvanced, value)) Changed?.Invoke(); } }
+
+    private float _ffbGrip = 1.00f;
+    public float FfbGrip { get => _ffbGrip; set { if (SetField(ref _ffbGrip, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbSkid = 1.00f;
+    public float FfbSkid { get => _ffbSkid; set { if (SetField(ref _ffbSkid, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbIdle = 1.00f;
+    public float FfbIdle { get => _ffbIdle; set { if (SetField(ref _ffbIdle, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbRev = 1.00f;
+    public float FfbRev { get => _ffbRev; set { if (SetField(ref _ffbRev, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbShiftKick = 1.00f;
+    public float FfbShiftKick { get => _ffbShiftKick; set { if (SetField(ref _ffbShiftKick, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbDetail = 1.00f;
+    public float FfbDetail { get => _ffbDetail; set { if (SetField(ref _ffbDetail, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbCrash = 1.00f;
+    public float FfbCrash { get => _ffbCrash; set { if (SetField(ref _ffbCrash, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    private float _ffbDamper = 1.00f;
+    public float FfbDamper { get => _ffbDamper; set { if (SetField(ref _ffbDamper, Math.Clamp(value, 0.0f, 2.0f))) Changed?.Invoke(); } }
+
+    public bool InheritsCarFfbInGroundMode => Kind is VehicleKind.FlyingHybrid or VehicleKind.Submarine;
+    public string FfbInheritanceNote => Kind switch
+    {
+        VehicleKind.FlyingHybrid => "Car Mode Inheritance: While driving on the road in Ground Mode, this vehicle automatically uses your Cars & Trucks Force Feedback settings. The sliders below tune Hover & Flight Mode.",
+        VehicleKind.Submarine => "Car Mode Inheritance: While driving on land in Ground Mode (e.g. Toreador / Stromberg), this vehicle automatically uses your Cars & Trucks Force Feedback settings. The sliders below tune Underwater Mode.",
+        _ => ""
+    };
+
+    public string FfbModeSubtitle => Kind switch
+    {
+        VehicleKind.Car => "Cornering grip, tire skidding, engine idle & revving harmonics, gear-shift kicks, road detail, and crashes.",
+        VehicleKind.Motorcycle => "Counter-steer load, tire slip, engine idle & RPM harmonics, shift kicks, and 180° handlebar soft-stop.",
+        VehicleKind.Bicycle => "Curb & surface detail, hard-braking skid rumble, landing impacts, and 180° handlebar soft-stop.",
+        VehicleKind.Plane => "Jet aerodynamic G-load, high-G & stall buffeting, turbine hum, runway detail, and airspeed damper.",
+        VehicleKind.Helicopter => "Main rotor RPM vibration, cyclic aero load, wind turbulence, and hard-landing impacts.",
+        VehicleKind.FlyingHybrid => "Hover/jet aerodynamic G-load, high-speed buffeting, thruster hum, and collision impacts.",
+        VehicleKind.Boat => "Waves lapping & hull chop, rudder water drag, marine engine idle & revving, and wake slams.",
+        VehicleKind.Submarine => "Water breaching & plunge splash, underwater hull collisions, and rocket/propeller thruster rumble.",
+        _ => ""
+    };
+
+    public bool ShowFfbGrip => Kind != VehicleKind.Bicycle;
+    public string FfbGripLabel => Kind switch
+    {
+        VehicleKind.Plane or VehicleKind.FlyingHybrid => "Jet Aerodynamic G-Load",
+        VehicleKind.Helicopter => "Cyclic Wind & Aero Load",
+        VehicleKind.Boat => "Rudder Water Drag",
+        VehicleKind.Submarine => "Underwater Current / Steering Drag",
+        _ => "Cornering Grip & Self-Aligning Torque"
+    };
+
+    public bool ShowFfbSkid => Kind is VehicleKind.Car or VehicleKind.Motorcycle or VehicleKind.Bicycle or VehicleKind.Plane or VehicleKind.Helicopter or VehicleKind.FlyingHybrid;
+    public string FfbSkidLabel => Kind switch
+    {
+        VehicleKind.Bicycle => "Hard-Braking Tire Skid Rumble",
+        VehicleKind.Plane or VehicleKind.FlyingHybrid => "Turbulence & High-G Buffeting",
+        VehicleKind.Helicopter => "Wind Turbulence & Vortex Buffeting",
+        _ => "Tire Skidding, Wheelspin & Lockup"
+    };
+
+    public bool ShowFfbIdle => Kind is VehicleKind.Car or VehicleKind.Motorcycle or VehicleKind.Boat;
+    public string FfbIdleLabel => Kind == VehicleKind.Boat ? "Marine Engine Idling" : "Engine Idling Thrum";
+
+    public bool ShowFfbRev => Kind != VehicleKind.Bicycle;
+    public string FfbRevLabel => Kind switch
+    {
+        VehicleKind.Plane or VehicleKind.FlyingHybrid => "Jet Engine & Afterburner Hum",
+        VehicleKind.Helicopter => "Main Rotor & RPM Vibration",
+        VehicleKind.Boat => "Marine Throttle Revving",
+        VehicleKind.Submarine => "Propeller & Rocket-Boost Thruster Rumble",
+        _ => "Engine Revving RPM Harmonic"
+    };
+
+    public bool ShowFfbShiftKick => Kind is VehicleKind.Car or VehicleKind.Motorcycle;
+    public string FfbShiftKickLabel => "Gear-Shift Torque Kick & Rev-Limiter Bounce";
+
+    public bool ShowFfbDetail => Kind is not (VehicleKind.Helicopter or VehicleKind.FlyingHybrid);
+    public string FfbDetailLabel => Kind switch
+    {
+        VehicleKind.Bicycle => "Curb, Gravel & Surface Detail",
+        VehicleKind.Plane => "Runway Taxi & Gear Roll Detail",
+        VehicleKind.Boat => "Waves Lapping & Hull Chop",
+        VehicleKind.Submarine => "Water Breaching & Plunge Splash",
+        _ => "Road & Suspension Detail"
+    };
+
+    public bool ShowFfbCrash => true;
+    public string FfbCrashLabel => Kind switch
+    {
+        VehicleKind.Boat => "Wake Slam & Crashing",
+        VehicleKind.Submarine => "Underwater Hull Crashing",
+        VehicleKind.Plane or VehicleKind.Helicopter or VehicleKind.FlyingHybrid => "Crashing & Hard Landings",
+        VehicleKind.Bicycle => "Crashing & Jump Landings",
+        _ => "Crashing & Collision Impacts"
+    };
+
+    public bool ShowFfbDamper => Kind != VehicleKind.Submarine;
+    public string FfbDamperLabel => Kind switch
+    {
+        VehicleKind.Motorcycle or VehicleKind.Bicycle => "Handlebar Weight Damper",
+        VehicleKind.Plane or VehicleKind.FlyingHybrid => "Airspeed Control Damper",
+        VehicleKind.Helicopter => "Cyclic Resistance Damper",
+        VehicleKind.Boat => "Helm Water Resistance Damper",
+        _ => "Steering Wheel Weight Damper"
+    };
+
+    public static float DefaultFfbIntensity(VehicleKind vk) => vk switch
+    {
+        VehicleKind.Car => 1.25f,
+        VehicleKind.Motorcycle => 1.35f,
+        VehicleKind.Bicycle => 0.75f,
+        VehicleKind.Plane => 1.25f,
+        VehicleKind.Helicopter => 1.25f,
+        VehicleKind.FlyingHybrid => 1.20f,
+        VehicleKind.Boat => 1.35f,
+        VehicleKind.Submarine => 1.20f,
+        _ => 1.00f
+    };
+
+    public void ResetFfbToDefaults(bool keepAdvancedExpanded = false)
+    {
+        FfbEnabled = true;
+        FfbIntensity = DefaultFfbIntensity(Kind);
+        if (!keepAdvancedExpanded)
+            FfbAdvanced = false;
+        if (Kind == VehicleKind.Submarine)
+        {
+            FfbGrip = 0.00f;
+            FfbSkid = 1.00f;
+            FfbIdle = 1.00f;
+            FfbRev = 0.40f;
+            FfbShiftKick = 1.00f;
+            FfbDetail = 1.25f;
+            FfbCrash = 1.25f;
+            FfbDamper = 0.00f;
+        }
+        else
+        {
+            FfbGrip = 1.00f;
+            FfbSkid = 1.00f;
+            FfbIdle = 1.00f;
+            FfbRev = 1.00f;
+            FfbShiftKick = 1.00f;
+            FfbDetail = 1.00f;
+            FfbCrash = 1.00f;
+            FfbDamper = 1.00f;
+        }
+    }
+
     // Per-vehicle steering full-lock degrees
     private float _steerLockDegrees = 720.0f;
     public float SteerLockDegrees
@@ -517,6 +680,7 @@ public sealed class VehicleProfileModel : ObservableObject
         _steerLockDegrees = DefaultSteerLockDeg(kind);
         _singleAxisDeadband = DefaultSingleAxisDeadband(kind);
         _bicyclePumpMode = kind == VehicleKind.Bicycle;
+        ResetFfbToDefaults();
         PopulateAxisSlots();
         PopulateActionRows();
     }
@@ -766,6 +930,20 @@ public sealed class PeripheralsConfig : ObservableObject
     private float _hardwareWheelLockDegrees = 900.0f;
     public float HardwareWheelLockDegrees { get => _hardwareWheelLockDegrees; set => SetCfg(ref _hardwareWheelLockDegrees, Math.Clamp(value, 180.0f, 1080.0f)); }
 
+    public static string[] FfbAxisOptions { get; } = { "lX", "lY", "lZ", "lRx", "lRy", "lRz" };
+
+    private bool _ffbInvert;
+    public bool FfbInvert { get => _ffbInvert; set => SetCfg(ref _ffbInvert, value); }
+
+    private string _ffbAxis = "lX";
+    public string FfbAxis { get => _ffbAxis; set => SetCfg(ref _ffbAxis, string.IsNullOrWhiteSpace(value) ? "lX" : value.Trim()); }
+
+    private string _ffbDeviceName = "";
+    public string FfbDeviceName { get => _ffbDeviceName; set => SetCfg(ref _ffbDeviceName, (value ?? "").Trim()); }
+
+    private string _ffbDeviceGuid = "";
+    public string FfbDeviceGuid { get => _ffbDeviceGuid; set => SetCfg(ref _ffbDeviceGuid, (value ?? "").Trim()); }
+
     // [Hud] Center-Vision HUD + All-Feature Notifications
     private bool _showExitTimerHud = true;
     public bool ShowExitTimerHud { get => _showExitTimerHud; set => SetCfg(ref _showExitTimerHud, value); }
@@ -921,6 +1099,10 @@ public sealed class PeripheralsConfig : ObservableObject
             PollIntervalMs = Math.Clamp(doc.GetInt("General", "PollIntervalMs", 4), 1, 50);
             RescanSeconds = Math.Clamp(doc.GetInt("General", "RescanSeconds", 3), 1, 30);
             HardwareWheelLockDegrees = doc.GetFloat("General", "HardwareWheelLockDegrees", 900.0f);
+            FfbInvert = doc.GetBool("General", "FfbInvert", false);
+            FfbAxis = doc.GetString("General", "FfbAxis", "lX");
+            FfbDeviceName = doc.GetString("General", "FfbDeviceName", "");
+            FfbDeviceGuid = doc.GetString("General", "FfbDeviceGuid", "");
 
             ShowExitTimerHud = doc.GetBool("Hud", "ShowExitTimerHud", true);
             ExitHoldSeconds = doc.GetFloat("Hud", "ExitHoldSeconds", 0.60f);
@@ -955,8 +1137,20 @@ public sealed class PeripheralsConfig : ObservableObject
             foreach (var kv in Vehicles)
             {
                 var vp = kv.Value;
+                vp.ResetFfbToDefaults();
                 vp.Enabled = doc.GetBool(vp.SectionName, "Enabled", true);
                 vp.BlockOtherControllers = doc.GetBool(vp.SectionName, "BlockOtherControllers", true);
+                vp.FfbEnabled = doc.GetBool(vp.SectionName, "FfbEnabled", vp.FfbEnabled);
+                vp.FfbIntensity = doc.GetFloat(vp.SectionName, "FfbIntensity", vp.FfbIntensity);
+                vp.FfbAdvanced = doc.GetBool(vp.SectionName, "FfbAdvanced", vp.FfbAdvanced);
+                vp.FfbGrip = doc.GetFloat(vp.SectionName, "FfbGrip", vp.FfbGrip);
+                vp.FfbSkid = doc.GetFloat(vp.SectionName, "FfbSkid", vp.FfbSkid);
+                vp.FfbIdle = doc.GetFloat(vp.SectionName, "FfbIdle", vp.FfbIdle);
+                vp.FfbRev = doc.GetFloat(vp.SectionName, "FfbRev", vp.FfbRev);
+                vp.FfbShiftKick = doc.GetFloat(vp.SectionName, "FfbShiftKick", vp.FfbShiftKick);
+                vp.FfbDetail = doc.GetFloat(vp.SectionName, "FfbDetail", vp.FfbDetail);
+                vp.FfbCrash = doc.GetFloat(vp.SectionName, "FfbCrash", vp.FfbCrash);
+                vp.FfbDamper = doc.GetFloat(vp.SectionName, "FfbDamper", vp.FfbDamper);
                 vp.VtolUseHeliCurves = doc.GetBool(vp.SectionName, "VtolUseHeliCurves", true);
                 vp.VtolNozzleThreshold = doc.GetFloat(vp.SectionName, "VtolNozzleThreshold", 0.50f);
                 vp.DriveMode = ParseDriveMode(doc.GetString(vp.SectionName, "DriveMode", ""), VehicleProfileModel.DefaultDriveMode(vp.Kind));
@@ -1032,6 +1226,10 @@ public sealed class PeripheralsConfig : ObservableObject
         sb.AppendLine($"PollIntervalMs = {PollIntervalMs}");
         sb.AppendLine($"RescanSeconds = {RescanSeconds}");
         sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"HardwareWheelLockDegrees = {HardwareWheelLockDegrees:0.0}"));
+        sb.AppendLine($"FfbInvert = {B(FfbInvert)}");
+        sb.AppendLine($"FfbAxis = {FfbAxis}");
+        sb.AppendLine($"FfbDeviceName = {FfbDeviceName}");
+        sb.AppendLine($"FfbDeviceGuid = {FfbDeviceGuid}");
         sb.AppendLine();
 
         sb.AppendLine("[Hud]");
@@ -1083,6 +1281,17 @@ public sealed class PeripheralsConfig : ObservableObject
                 sb.AppendLine($"DriveMode = {vp.DriveMode}");
             sb.AppendLine($"Enabled = {B(vp.Enabled)}");
             sb.AppendLine($"BlockOtherControllers = {B(vp.BlockOtherControllers)}");
+            sb.AppendLine($"FfbEnabled = {B(vp.FfbEnabled)}");
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbIntensity = {vp.FfbIntensity:0.00}"));
+            sb.AppendLine($"FfbAdvanced = {B(vp.FfbAdvanced)}");
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbGrip = {vp.FfbGrip:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbSkid = {vp.FfbSkid:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbIdle = {vp.FfbIdle:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbRev = {vp.FfbRev:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbShiftKick = {vp.FfbShiftKick:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbDetail = {vp.FfbDetail:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbCrash = {vp.FfbCrash:0.00}"));
+            sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"FfbDamper = {vp.FfbDamper:0.00}"));
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"SteerLockDegrees = {vp.SteerLockDegrees:0.0}"));
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"SingleAxisCenter = {vp.SingleAxisCenter:0.00}"));
             sb.AppendLine(string.Create(CultureInfo.InvariantCulture, $"SingleAxisDeadband = {vp.SingleAxisDeadband:0.00}"));
@@ -1331,6 +1540,10 @@ public sealed class PeripheralsConfig : ObservableObject
             PollIntervalMs = 4;
             RescanSeconds = 3;
             HardwareWheelLockDegrees = 900.0f;
+            FfbInvert = false;
+            FfbAxis = "lX";
+            FfbDeviceName = "";
+            FfbDeviceGuid = "";
 
             ShowExitTimerHud = true;
             ExitHoldSeconds = 0.60f;
@@ -1356,7 +1569,6 @@ public sealed class PeripheralsConfig : ObservableObject
             foreach (var d in Devices) { d.Name = ""; d.Guid = ""; }
             Devices[0].Name = "T.Flight";
             Devices[1].Name = "G920";
-            Devices[1].Guid = "{72F231D0-C0FD-11F1-8006-444553540000}";
 
             void SetPause(string k, string v)
             {
@@ -1383,6 +1595,7 @@ public sealed class PeripheralsConfig : ObservableObject
                 vp.DriveMode = VehicleProfileModel.DefaultDriveMode(vp.Kind);
                 vp.Enabled = true;
                 vp.BlockOtherControllers = true;
+                vp.ResetFfbToDefaults();
                 vp.SteerLockDegrees = VehicleProfileModel.DefaultSteerLockDeg(vp.Kind);
                 vp.SingleAxisCenter = 0.50f;
                 vp.SingleAxisDeadband = VehicleProfileModel.DefaultSingleAxisDeadband(vp.Kind);

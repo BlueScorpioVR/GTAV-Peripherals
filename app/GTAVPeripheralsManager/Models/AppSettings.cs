@@ -30,11 +30,17 @@ public sealed class AppSettings : ObservableObject
         "GTAVXR", "Suite", "profiles", "263a6250e4234bbc", "asi");
     public string ProfileIniFolder { get => _profileIniFolder; set => SetField(ref _profileIniFolder, value); }
 
-    private bool _syncOpenXrLayer = true;
+    private bool _syncOpenXrLayer = false;
     public bool SyncOpenXrLayer { get => _syncOpenXrLayer; set => SetField(ref _syncOpenXrLayer, value); }
 
-    private string _openXrLayerFolder = @"D:\Epic Games\GTAV\GTAVXR_Staged_Mods\03_OpenXR_Layer";
+    private string _openXrLayerFolder = "";
     public string OpenXrLayerFolder { get => _openXrLayerFolder; set => SetField(ref _openXrLayerFolder, value); }
+
+    private bool _firstRunCompleted;
+    public bool FirstRunCompleted { get => _firstRunCompleted; set => SetField(ref _firstRunCompleted, value); }
+
+    private string _lastDeviceSignature = "";
+    public string LastDeviceSignature { get => _lastDeviceSignature; set => SetField(ref _lastDeviceSignature, value); }
 
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 

@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using GTAVPeripheralsManager.Models;
+using GTAVPeripheralsManager.Services;
 
 namespace GTAVPeripheralsManager;
 
@@ -24,13 +25,6 @@ public sealed class SpawnVehicleChip
 
 public sealed class SpecialFunctionRefItem : ObservableObject
 {
-    private static readonly Brush OkBg = new SolidColorBrush(Color.FromRgb(0x0B, 0x2D, 0x24));
-    private static readonly Brush OkBd = new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81));
-    private static readonly Brush OkFg = new SolidColorBrush(Color.FromRgb(0xA7, 0xF3, 0xD0));
-    private static readonly Brush MissBg = new SolidColorBrush(Color.FromRgb(0x36, 0x22, 0x09));
-    private static readonly Brush MissBd = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B));
-    private static readonly Brush MissFg = new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A));
-
     public string Title { get; init; } = "";
     public string Group { get; init; } = "";
     public VehicleKind TargetKind { get; init; }
@@ -61,9 +55,16 @@ public sealed class SpecialFunctionRefItem : ObservableObject
         private set => SetField(ref _currentBindingText, value);
     }
 
-    public Brush BindingBg => IsBound ? OkBg : MissBg;
-    public Brush BindingBd => IsBound ? OkBd : MissBd;
-    public Brush BindingFg => IsBound ? OkFg : MissFg;
+    public Brush BindingBg => ThemeService.GetBrush(IsBound ? "TintGreenBg" : "TintYellowBg", Colors.Transparent);
+    public Brush BindingBd => ThemeService.GetBrush(IsBound ? "AccentGreen" : "AccentYellow", Colors.Gray);
+    public Brush BindingFg => ThemeService.GetBrush(IsBound ? "AccentGreen" : "TintYellowFg", Colors.Green);
+
+    public void RefreshThemeBrushes()
+    {
+        OnPropertyChanged(nameof(BindingBg));
+        OnPropertyChanged(nameof(BindingBd));
+        OnPropertyChanged(nameof(BindingFg));
+    }
 
     public void UpdateFromConfig(PeripheralsConfig cfg)
     {
@@ -97,6 +98,11 @@ public partial class VehicleReferenceControl : UserControl
     {
         InitializeComponent();
         _allItems = BuildCatalog();
+        ThemeService.ThemeChanged += _ =>
+        {
+            foreach (var item in _allItems)
+                item.RefreshThemeBrushes();
+        };
 
         GroupFilterCombo.ItemsSource = new[]
         {

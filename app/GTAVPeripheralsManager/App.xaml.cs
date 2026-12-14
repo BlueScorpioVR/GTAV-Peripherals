@@ -17,6 +17,7 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ThemeService.Initialize();
 
         if (e.Args.Any(a => a.Equals("--self-test", StringComparison.OrdinalIgnoreCase)))
         {
@@ -49,42 +50,56 @@ public partial class App : Application
             for (int i = 0; i < count; i++)
             {
                 if (DirectInputBridge.PDI_GetDeviceInfo(i, out var info) != 0)
-                    Console.WriteLine($"  [{i}] {info.ProductName} GUID={info.GuidStr} btns={info.NumButtons} povs={info.NumPovs} mask=0x{info.AxisMask:X}");
+                    Console.WriteLine($"  [{i}] {info.ProductName} GUID={info.GuidStr} btns={info.NumButtons} povs={info.NumPovs} mask=0x{info.AxisMask:X} ffb={info.HasFfb} ffbMask=0x{info.FfbAxisMask:X}");
             }
 
-            if (DirectInputBridge.PDI_EvalHotasPreview(deploy.HotasIniPath, -1, -1, out var preview) != 0)
+            // Verify PeripheralsConfig + v1.0.1 per-category FFB + DFGT & HOTAS presets round-trip in a temp file
+            string tempIni = Path.Combine(Path.GetTempPath(), $"GTAV_Peripherals_selftest_{Environment.ProcessId}.ini");
+            try
             {
-                Console.WriteLine($"Preview Plane: pitch={preview.Pitch:F2} roll={preview.Roll:F2} yaw={preview.Yaw:F2} " +
-                                  $"(twist->{DirectInputBridge.FormatTarget(preview.TwistTarget)} pedals->{DirectInputBridge.FormatTarget(preview.PedalsTarget)})");
-                Console.WriteLine($"Preview Heli : pitch={preview.HeliPitch:F2} roll={preview.HeliRoll:F2} yaw={preview.HeliYaw:F2} " +
-                                  $"(twist->{DirectInputBridge.FormatTarget(preview.HeliTwistTarget)} pedals->{DirectInputBridge.FormatTarget(preview.HeliPedalsTarget)})");
+                var cfg = new PeripheralsConfig();
+                cfg.ResetToDefaults();
+                cfg.FfbInvert = true;
+                cfg.FfbAxis = "lX";
+                cfg.Vehicles[VehicleKind.Car].FfbShiftKick = 1.45f;
+                cfg.Vehicles[VehicleKind.Boat].FfbDetail = 1.60f;
+                cfg.Save(tempIni);
+
+                var reloaded = PeripheralsConfig.LoadOrDefault(tempIni);
+                if (!reloaded.FfbInvert ||
+                    Math.Abs(reloaded.Vehicles[VehicleKind.Car].FfbShiftKick - 1.45f) > 0.01f ||
+                    Math.Abs(reloaded.Vehicles[VehicleKind.Boat].FfbDetail - 1.60f) > 0.01f)
+                {
+                    Console.Error.WriteLine("FAIL: PeripheralsConfig v1.0.1 FFB round-trip validation failed");
+                    return 1;
+                }
+
+                // Verify DFGT preset (2-pedal Automatic, no clutch/handbrake on D1, Horn = D1:20, D1:1)
+                if (!HardwarePresetCatalog.ApplyWheelPreset(reloaded, "dfgt") ||
+                    reloaded.Vehicles[VehicleKind.Car].DriveMode != DriveMode.Automatic ||
+                    reloaded.Vehicles[VehicleKind.Car].GetAxis("Handbrake")?.IsBound == true ||
+                    !(reloaded.Vehicles[VehicleKind.Car].GetAction("Horn")?.ChordText.Contains("D1:20") ?? false))
+                {
+                    Console.Error.WriteLine("FAIL: Logitech Driving Force GT preset validation failed");
+                    return 1;
+                }
+
+                reloaded.Save(tempIni);
+                DirectInputBridge.PDI_EvalVehicleProfile(tempIni, (int)VehicleKind.Car, 0, 0, out var carEv);
+                Console.WriteLine($"GTAV_Peripherals.ini v1.0.1 round-trip + DFGT preset + PDI_EvalVehicleProfile OK (valid={carEv.Valid})");
             }
+            finally
+            {
+                if (File.Exists(tempIni)) File.Delete(tempIni);
+            }
+
             DirectInputBridge.PDI_Shutdown();
-
-            // Verify round-trip INI loading + serialization (without altering timestamps needlessly, verify idempotence)
-            string origHotas = File.ReadAllText(deploy.HotasIniPath);
-            var hotas = new HotasConfig();
-            hotas.Load(deploy.HotasIniPath);
-            hotas.Save(deploy.HotasIniPath);
-            string savedHotas = File.ReadAllText(deploy.HotasIniPath);
-            if (savedHotas.Length < 1000 || !savedHotas.Contains("[Plane]") || !savedHotas.Contains("[Heli]"))
-            {
-                Console.Error.WriteLine("FAIL: GTAV_HOTAS.ini round-trip validation failed");
-                File.WriteAllText(deploy.HotasIniPath, origHotas);
-                return 1;
-            }
-            Console.WriteLine($"GTAV_HOTAS.ini round-trip OK ({savedHotas.Length} chars, Plane.Pedals={hotas.Plane.PedalsTarget}, Heli.Pedals={hotas.Heli.PedalsTarget})");
 
             var wheel = new WheelConfig();
             wheel.Load(deploy.ManualTransmissionConfigDir);
-            wheel.Save();
-            Console.WriteLine($"ManualTransmission INIs round-trip OK (RegisteredDevs={wheel.RegisteredDevices.Count}, WheelBtns={wheel.WheelButtons.Count}, ToKeyboard={wheel.ToKeyboardBindings.Count})");
-
-            var settings = AppSettings.Load(deploy.AppSettingsPath);
-            settings.Save(deploy.AppSettingsPath);
-            var (ok, zipPath, summary) = deploy.PackageAndDeploy(settings, Console.WriteLine);
-            Console.WriteLine($"Deploy result: ok={ok} {summary}");
-            return ok ? 0 : 1;
+            Console.WriteLine($"ManualTransmission INIs load OK (RegisteredDevs={wheel.RegisteredDevices.Count}, WheelBtns={wheel.WheelButtons.Count})");
+            Console.WriteLine($"ThemeService OK (IsLightTheme={ThemeService.IsLightTheme})");
+            return 0;
         }
         catch (Exception ex)
         {

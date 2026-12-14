@@ -1,0 +1,117 @@
+<Window x:Class="GTAVPeripheralsManager.FirstTimeSetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="First-Time &amp; Hardware Setup"
+        Width="660" SizeToContent="Height"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <Border Margin="16" Style="{StaticResource SurfaceCard}" Padding="20">
+        <StackPanel>
+            <!-- TOP BADGE & TITLE -->
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <Border Background="{DynamicResource TintBlueBg}" BorderBrush="{DynamicResource AccentBlue}"
+                        BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="0,0,8,0">
+                    <TextBlock x:Name="ReasonBadgeText" Text="QUICK SETUP" FontSize="10.5" FontWeight="Bold"
+                               Foreground="{DynamicResource AccentBlue}"/>
+                </Border>
+                <TextBlock Text="GTAV Peripherals v1.0.1" Style="{StaticResource MutedText}" FontSize="11"/>
+            </StackPanel>
+
+            <TextBlock x:Name="HeaderTitleText" Text="First-Time Setup?" FontSize="20" FontWeight="Bold" Margin="0,0,0,4"/>
+            <TextBlock x:Name="HeaderSubText"
+                       Text="Choose your rig layout and optional starter presets, then jump into the Guided Setup or FFB Wizard."
+                       Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="0,0,0,14"/>
+
+            <!-- DETECTED CONNECTED CONTROLLERS STRIP -->
+            <Border Style="{StaticResource SubSurfaceCard}" Padding="12,9" Margin="0,0,0,14">
+                <StackPanel>
+                    <TextBlock Text="DETECTED DIRECTINPUT HARDWARE" FontSize="10" FontWeight="Bold"
+                               Foreground="{DynamicResource TextMuted}" Margin="0,0,0,6"/>
+                    <WrapPanel x:Name="DetectedDevicesWrap"/>
+                </StackPanel>
+            </Border>
+
+            <!-- STEP 1: RIG MODE -->
+            <TextBlock Text="1. Select Your Controller Rig" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,8"/>
+            <UniformGrid Columns="3" Margin="0,0,0,14">
+                <RadioButton x:Name="RigBothRadio" GroupName="FirstTimeRig" IsChecked="True"
+                             Checked="RigMode_Changed" Margin="0,0,8,0" VerticalContentAlignment="Top">
+                    <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderBrushSubtle}"
+                            BorderThickness="1" CornerRadius="8" Padding="10,8">
+                        <StackPanel>
+                            <TextBlock Text="Wheel + HOTAS" FontWeight="Bold" Foreground="{DynamicResource AccentBlue}"/>
+                            <TextBlock Text="Enables all 8 road, water &amp; air categories."
+                                       Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </RadioButton>
+
+                <RadioButton x:Name="RigWheelOnlyRadio" GroupName="FirstTimeRig"
+                             Checked="RigMode_Changed" Margin="4,0,4,0" VerticalContentAlignment="Top">
+                    <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderBrushSubtle}"
+                            BorderThickness="1" CornerRadius="8" Padding="10,8">
+                        <StackPanel>
+                            <TextBlock Text="Wheel Only" FontWeight="Bold" Foreground="{DynamicResource AccentGreen}"/>
+                            <TextBlock Text="Auto-disables Planes &amp; Helis for VR/Xbox flight."
+                                       Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </RadioButton>
+
+                <RadioButton x:Name="RigHotasOnlyRadio" GroupName="FirstTimeRig"
+                             Checked="RigMode_Changed" Margin="8,0,0,0" VerticalContentAlignment="Top">
+                    <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderBrushSubtle}"
+                            BorderThickness="1" CornerRadius="8" Padding="10,8">
+                        <StackPanel>
+                            <TextBlock Text="HOTAS Only" FontWeight="Bold" Foreground="{DynamicResource AccentYellow}"/>
+                            <TextBlock Text="Auto-disables Cars &amp; Bikes for VR/Xbox driving."
+                                       Style="{StaticResource MutedText}" FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                        </StackPanel>
+                    </Border>
+                </RadioButton>
+            </UniformGrid>
+
+            <!-- STEP 2: STARTER PRESETS -->
+            <TextBlock Text="2. Starter Hardware Presets (Mix &amp; Match)" FontWeight="Bold" FontSize="13.5" Margin="0,0,0,8"/>
+            <Border Style="{StaticResource SubSurfaceCard}" Margin="0,0,0,18">
+                <StackPanel>
+                    <Grid x:Name="WheelPresetRow" Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="155"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Steering Wheel (D1):" FontWeight="SemiBold" VerticalAlignment="Top" Margin="0,6,0,0"/>
+                        <StackPanel Grid.Column="1">
+                            <ComboBox x:Name="WheelPresetCombo" DisplayMemberPath="Title" SelectionChanged="PresetCombo_SelectionChanged"/>
+                            <TextBlock x:Name="WheelPresetNote" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="2,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid x:Name="HotasPresetRow">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="155"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Flight / HOTAS (D0):" FontWeight="SemiBold" VerticalAlignment="Top" Margin="0,6,0,0"/>
+                        <StackPanel Grid.Column="1">
+                            <ComboBox x:Name="HotasPresetCombo" DisplayMemberPath="Title" SelectionChanged="PresetCombo_SelectionChanged"/>
+                            <TextBlock x:Name="HotasPresetNote" Style="{StaticResource MutedText}" TextWrapping="Wrap" Margin="2,4,0,0"/>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- FOOTER BUTTONS -->
+            <DockPanel>
+                <Button DockPanel.Dock="Left" Content="Skip / Use Current" Click="Skip_Click" Padding="12,7"/>
+
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Apply Only" Click="ApplyOnly_Click" Padding="12,7" Margin="0,0,8,0"/>
+                    <Button Content="Apply &amp; FFB Wizard" Click="ApplyAndFfbWizard_Click" Padding="12,7" Margin="0,0,8,0"/>
+                    <Button Content="Apply &amp; Guided Setup →" Style="{StaticResource PrimaryButton}"
+                            Click="ApplyAndGuidedSetup_Click" Padding="14,7"/>
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+    </Border>
+</Window>

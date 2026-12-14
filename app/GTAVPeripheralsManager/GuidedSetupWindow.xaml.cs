@@ -105,12 +105,12 @@ public sealed class WizardStepItem : ObservableObject
             : (IsBound ? "✓" : "○"));
 
     public Brush StatusColor => HasConflict
-        ? new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B))
+        ? ThemeService.GetBrush("AccentYellow", Color.FromRgb(0xFB, 0xBC, 0x05))
         : (StepKind is WizardStepKind.OptionSteerLock or WizardStepKind.OptionDriveMode or WizardStepKind.OptionVtol ||
            (StepKind is WizardStepKind.OptionSingleAxis or WizardStepKind.OptionBicyclePump && !IsBound)
-            ? new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8))
-            : (IsBound ? new SolidColorBrush(Color.FromRgb(0x10, 0xB9, 0x81))
-                       : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B))));
+            ? ThemeService.GetBrush("AccentBlue", Color.FromRgb(0x42, 0x85, 0xF4))
+            : (IsBound ? ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53))
+                       : ThemeService.GetBrush("TextMuted", Color.FromRgb(0x9A, 0xA0, 0xA6))));
 
     public void RefreshDisplay()
     {
@@ -143,19 +143,20 @@ public partial class GuidedSetupWindow : Window
     private bool _iniDirty = true;
     private int _tickCount;
 
-    private static readonly SolidColorBrush BrushLiveIdleBg = new(Color.FromRgb(0x0D, 0x13, 0x1D));
-    private static readonly SolidColorBrush BrushLiveIdleBd = new(Color.FromRgb(0x33, 0x41, 0x55));
-    private static readonly SolidColorBrush BrushLiveIdleFg = new(Color.FromRgb(0x94, 0xA3, 0xB8));
-    private static readonly SolidColorBrush BrushLiveActiveBg = new(Color.FromRgb(0x06, 0x4E, 0x3B));
-    private static readonly SolidColorBrush BrushLiveActiveBd = new(Color.FromRgb(0x10, 0xB9, 0x81));
-    private static readonly SolidColorBrush BrushLiveActiveFg = new(Color.FromRgb(0xA7, 0xF3, 0xD0));
-    private static readonly SolidColorBrush BrushSprintOn = new(Color.FromRgb(0x6E, 0xE7, 0xB7));
-    private static readonly SolidColorBrush BrushSprintOff = new(Color.FromRgb(0x64, 0x74, 0x8B));
+    private static Brush BrushLiveIdleBg => ThemeService.GetBrush("BgPanel", Color.FromRgb(0x15, 0x18, 0x1E));
+    private static Brush BrushLiveIdleBd => ThemeService.GetBrush("BorderBrushSubtle", Color.FromRgb(0x2C, 0x32, 0x3E));
+    private static Brush BrushLiveIdleFg => ThemeService.GetBrush("TextMuted", Color.FromRgb(0x9A, 0xA0, 0xA6));
+    private static Brush BrushLiveActiveBg => ThemeService.GetBrush("TintGreenBg", Color.FromRgb(0x1A, 0x3A, 0x26));
+    private static Brush BrushLiveActiveBd => ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53));
+    private static Brush BrushLiveActiveFg => ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53));
+    private static Brush BrushSprintOn => ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53));
+    private static Brush BrushSprintOff => ThemeService.GetBrush("TextMuted", Color.FromRgb(0x9A, 0xA0, 0xA6));
 
     public GuidedSetupWindow(VehicleProfileModel? vehicle, PeripheralsConfig cfg, WheelConfig wheel,
         Func<string, string, int> findOrAssignSlot, Func<string, int> resolveSlotRaw, Action saveAllCallback)
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeService.ApplyWindowTitleBarTheme(this);
         _vehicle = vehicle;
         _cfg = cfg;
         _wheel = wheel;

@@ -19,6 +19,8 @@ public struct PDI_DeviceInfo
     public int NumPovs;
     public int AxisMask;
     public int Connected;
+    public int HasFfb;
+    public int FfbAxisMask;
 }
 
 [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -169,6 +171,9 @@ public static class DirectInputBridge
         string? toastTitle, string? toastValue, uint accentRgb, float progress,
         int exitState, float exitHoldSec, float hudVerticalPos, float hudScale,
         int vrOverlayEnabled, int visible);
+
+    [DllImport(DllName, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int PDI_TestFfbPulse(IntPtr hwnd, int devIdx, int axisIndex, int invert);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern IntPtr OpenEventW(uint dwDesiredAccess, bool bInheritHandle, string lpName);

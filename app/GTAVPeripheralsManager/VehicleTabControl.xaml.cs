@@ -10,8 +10,22 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using GTAVPeripheralsManager.Models;
 using GTAVPeripheralsManager.Native;
+using GTAVPeripheralsManager.Services;
 
 namespace GTAVPeripheralsManager;
+
+public sealed class PercentFormatConverter : IValueConverter
+{
+    public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+    {
+        if (value is float f) return $"{Math.Round(f * 100f):0}%";
+        if (value is double d) return $"{Math.Round(d * 100.0):0}%";
+        return "100%";
+    }
+
+    public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>
+        Binding.DoNothing;
+}
 
 public partial class VehicleTabControl : UserControl
 {
@@ -19,13 +33,6 @@ public partial class VehicleTabControl : UserControl
     private ICollectionView? _actionsView;
     private AxisBindingRow? _inspectedAxis;
     private bool _suppressInspectorSync;
-
-    private static readonly SolidColorBrush BrushOkBg = new(Color.FromRgb(0x06, 0x4E, 0x3B));
-    private static readonly SolidColorBrush BrushOkBd = new(Color.FromRgb(0x10, 0xB9, 0x81));
-    private static readonly SolidColorBrush BrushOkFg = new(Color.FromRgb(0x6E, 0xE7, 0xB7));
-    private static readonly SolidColorBrush BrushWarnBg = new(Color.FromRgb(0x45, 0x27, 0x08));
-    private static readonly SolidColorBrush BrushWarnBd = new(Color.FromRgb(0xF5, 0x9E, 0x0B));
-    private static readonly SolidColorBrush BrushWarnFg = new(Color.FromRgb(0xFD, 0xE6, 0x8A));
 
     public VehicleKind VehicleKind { get; set; } = VehicleKind.Car;
 
@@ -38,6 +45,7 @@ public partial class VehicleTabControl : UserControl
     public VehicleTabControl()
     {
         InitializeComponent();
+        ThemeService.ThemeChanged += _ => UpdateConflictSummary();
 
         CategoryFilterCombo.ItemsSource = new[]
         {
@@ -132,7 +140,9 @@ public partial class VehicleTabControl : UserControl
             BikePumpRightPct.Text = $"{ev.PumpRight * 100f:0}%";
             BikePumpCadenceText.Text = $"Cadence: {ev.PumpCadenceHz:0.0} Hz";
             BikePumpOutBar.Value = ev.PumpPedalOut;
-            BikePumpSprintTag.Foreground = ev.PumpSprint != 0 ? BrushOkFg : new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B));
+            BikePumpSprintTag.Foreground = ev.PumpSprint != 0
+                ? ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53))
+                : ThemeService.GetBrush("TextMuted", Color.FromRgb(0x9A, 0xA0, 0xA6));
         }
 
         // 4. Selected Axis Curve Inspector
@@ -153,14 +163,13 @@ public partial class VehicleTabControl : UserControl
         SteerArcCanvas.Children.Add(new Ellipse
         {
             Width = r * 2, Height = r * 2,
-            Fill = new SolidColorBrush(Color.FromRgb(0x0D, 0x13, 0x1D)),
-            Stroke = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)),
+            Fill = new SolidColorBrush(Color.FromRgb(0x10, 0x13, 0x18)),
+            Stroke = new SolidColorBrush(Color.FromRgb(0x2C, 0x32, 0x3E)),
             StrokeThickness = 2.5
         });
         Canvas.SetLeft(SteerArcCanvas.Children[^1], cx - r);
         Canvas.SetTop(SteerArcCanvas.Children[^1], cy - r);
 
-        // Full-lock limit ticks around top (-lockHalf .. +lockHalf)
         double halfLockRad = Math.Clamp(lockDeg * 0.5, 15.0, 175.0) * Math.PI / 180.0;
         foreach (int sgn in new[] { -1, 1 })
         {
@@ -171,34 +180,32 @@ public partial class VehicleTabControl : UserControl
                 Y1 = cy + Math.Sin(ang) * (r - 9),
                 X2 = cx + Math.Cos(ang) * r,
                 Y2 = cy + Math.Sin(ang) * r,
-                Stroke = new SolidColorBrush(Color.FromRgb(0xF5, 0x9E, 0x0B)),
+                Stroke = new SolidColorBrush(Color.FromRgb(0xFB, 0xBC, 0x05)),
                 StrokeThickness = 2.2
             });
         }
 
-        // Hardware wheel position pointer (muted blue)
         double hwAng = -Math.PI * 0.5 + Math.Clamp(steerRaw, -1f, 1f) * Math.Clamp(hwMaxDeg * 0.5, 45.0, 175.0) * Math.PI / 180.0;
         SteerArcCanvas.Children.Add(new Line
         {
             X1 = cx, Y1 = cy,
             X2 = cx + Math.Cos(hwAng) * (r - 8),
             Y2 = cy + Math.Sin(hwAng) * (r - 8),
-            Stroke = new SolidColorBrush(Color.FromRgb(0x64, 0x74, 0x8B)),
+            Stroke = new SolidColorBrush(Color.FromRgb(0x9A, 0xA0, 0xA6)),
             StrokeThickness = 2
         });
 
-        // Scaled effective output needle (bright cyan)
         double effAng = -Math.PI * 0.5 + Math.Clamp(effSteer, -1f, 1f) * (Math.PI * 0.48);
         SteerArcCanvas.Children.Add(new Line
         {
             X1 = cx, Y1 = cy,
             X2 = cx + Math.Cos(effAng) * (r - 3),
             Y2 = cy + Math.Sin(effAng) * (r - 3),
-            Stroke = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+            Stroke = new SolidColorBrush(Color.FromRgb(0x42, 0x85, 0xF4)),
             StrokeThickness = 3
         });
 
-        var hub = new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Color.FromRgb(0xE2, 0xE8, 0xF0)) };
+        var hub = new Ellipse { Width = 8, Height = 8, Fill = Brushes.White };
         Canvas.SetLeft(hub, cx - 4); Canvas.SetTop(hub, cy - 4);
         SteerArcCanvas.Children.Add(hub);
     }
@@ -215,31 +222,27 @@ public partial class VehicleTabControl : UserControl
         double xLo = lo * w;
         double xHi = hi * w;
 
-        // Reverse/Airbrake left zone
         if (_profile.SingleAxisRevEnabled && xLo > 1)
         {
-            var r = new Rectangle { Width = xLo, Height = h, Fill = new SolidColorBrush(Color.FromArgb(140, 239, 68, 68)) };
+            var r = new Rectangle { Width = xLo, Height = h, Fill = new SolidColorBrush(Color.FromArgb(170, 0xEA, 0x43, 0x35)) };
             Canvas.SetLeft(r, 0);
             SingleAxisZoneCanvas.Children.Add(r);
         }
 
-        // Idle Deadband middle
-        var mid = new Rectangle { Width = Math.Max(2, xHi - xLo), Height = h, Fill = new SolidColorBrush(Color.FromArgb(140, 100, 116, 139)) };
+        var mid = new Rectangle { Width = Math.Max(2, xHi - xLo), Height = h, Fill = new SolidColorBrush(Color.FromArgb(140, 0x9A, 0xA0, 0xA6)) };
         Canvas.SetLeft(mid, xLo);
         SingleAxisZoneCanvas.Children.Add(mid);
 
-        // Forward right zone
         if (w - xHi > 1)
         {
-            var fwd = new Rectangle { Width = w - xHi, Height = h, Fill = new SolidColorBrush(Color.FromArgb(140, 16, 185, 129)) };
+            var fwd = new Rectangle { Width = w - xHi, Height = h, Fill = new SolidColorBrush(Color.FromArgb(170, 0x34, 0xA8, 0x53)) };
             Canvas.SetLeft(fwd, xHi);
             SingleAxisZoneCanvas.Children.Add(fwd);
         }
 
-        // Zone Labels
         if (_profile.SingleAxisRevEnabled && xLo > 28)
         {
-            var lblRev = new TextBlock { Text = "REV", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0xFE, 0xCA, 0xCA)) };
+            var lblRev = new TextBlock { Text = "REV", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
             Canvas.SetLeft(lblRev, 6);
             Canvas.SetTop(lblRev, 5);
             SingleAxisZoneCanvas.Children.Add(lblRev);
@@ -252,13 +255,12 @@ public partial class VehicleTabControl : UserControl
 
         if (w - xHi > 30)
         {
-            var lblFwd = new TextBlock { Text = "FWD", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(0xA7, 0xF3, 0xD0)) };
+            var lblFwd = new TextBlock { Text = "FWD", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = Brushes.White };
             Canvas.SetLeft(lblFwd, Math.Max(xHi + 4, w - 30));
             Canvas.SetTop(lblFwd, 5);
             SingleAxisZoneCanvas.Children.Add(lblFwd);
         }
 
-        // Live Lever Marker
         if (lever01 >= 0f)
         {
             double lx = Math.Clamp(lever01, 0f, 1f) * (w - 4);
@@ -271,25 +273,25 @@ public partial class VehicleTabControl : UserControl
     private void DrawInspectorCurve(AxisBindingRow ax, float liveOut)
     {
         InspectorCurveCanvas.Children.Clear();
-        double w = 114, h = 84, pad = 5;
+        double w = 256, h = 112, pad = 6;
         double gw = w - 2 * pad, gh = h - 2 * pad;
 
-        var border = new Rectangle { Width = gw, Height = gh, Stroke = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)), StrokeThickness = 1 };
+        var border = new Rectangle { Width = gw, Height = gh, Stroke = new SolidColorBrush(Color.FromRgb(0x2C, 0x32, 0x3E)), StrokeThickness = 1 };
         Canvas.SetLeft(border, pad); Canvas.SetTop(border, pad);
         InspectorCurveCanvas.Children.Add(border);
 
         double dzW = Math.Clamp(ax.Deadzone, 0f, 0.9f) * gw;
         if (dzW > 0.5)
         {
-            var dz = new Rectangle { Width = dzW, Height = gh, Fill = new SolidColorBrush(Color.FromArgb(65, 245, 158, 11)) };
+            var dz = new Rectangle { Width = dzW, Height = gh, Fill = new SolidColorBrush(Color.FromArgb(65, 0xFB, 0xBC, 0x05)) };
             Canvas.SetLeft(dz, pad); Canvas.SetTop(dz, pad);
             InspectorCurveCanvas.Children.Add(dz);
         }
 
-        var poly = new Polyline { Stroke = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)), StrokeThickness = 2.0 };
-        for (int i = 0; i <= 32; i++)
+        var poly = new Polyline { Stroke = new SolidColorBrush(Color.FromRgb(0x42, 0x85, 0xF4)), StrokeThickness = 2.2 };
+        for (int i = 0; i <= 40; i++)
         {
-            double x = i / 32.0;
+            double x = i / 40.0;
             double y = 0.0;
             if (x > ax.Deadzone && ax.Deadzone < 0.99f)
             {
@@ -303,11 +305,16 @@ public partial class VehicleTabControl : UserControl
         if (ax.IsBound)
         {
             double m = Math.Clamp(Math.Abs(liveOut), 0f, 1f);
-            var dot = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99)) };
-            Canvas.SetLeft(dot, Math.Clamp(pad + m * gw - 3.5, 0, w - 7));
-            Canvas.SetTop(dot, Math.Clamp(pad + gh - m * gh - 3.5, 0, h - 7));
+            var dot = new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Color.FromRgb(0x34, 0xA8, 0x53)) };
+            Canvas.SetLeft(dot, Math.Clamp(pad + m * gw - 4.0, 0, w - 8));
+            Canvas.SetTop(dot, Math.Clamp(pad + gh - m * gh - 4.0, 0, h - 8));
             InspectorCurveCanvas.Children.Add(dot);
         }
+    }
+
+    private void ResetCategoryFfb_Click(object sender, RoutedEventArgs e)
+    {
+        _profile?.ResetFfbToDefaults(keepAdvancedExpanded: _profile.FfbAdvanced);
     }
 
     private void AxesGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -427,9 +434,9 @@ public partial class VehicleTabControl : UserControl
     {
         if (_profile == null) return;
         bool warn = _profile.HasConflicts;
-        ConflictSummaryBadge.Background = warn ? BrushWarnBg : BrushOkBg;
-        ConflictSummaryBadge.BorderBrush = warn ? BrushWarnBd : BrushOkBd;
-        ConflictSummaryText.Foreground = warn ? BrushWarnFg : BrushOkFg;
+        ConflictSummaryBadge.Background = ThemeService.GetBrush(warn ? "TintYellowBg" : "TintGreenBg", Colors.Transparent);
+        ConflictSummaryBadge.BorderBrush = ThemeService.GetBrush(warn ? "AccentYellow" : "AccentGreen", Colors.Green);
+        ConflictSummaryText.Foreground = ThemeService.GetBrush(warn ? "TintYellowFg" : "AccentGreen", Colors.Green);
         ConflictSummaryText.Text = warn ? _profile.ConflictBadgeText : "✓ No conflicts";
     }
 

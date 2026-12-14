@@ -11,9 +11,11 @@
 #endif
 
 #include "../Util/Paths.h"
+#include "../FreeformEngine.hpp"
 #include <winerror.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <vector>
@@ -287,7 +289,103 @@ bool WheelDirectInput::InitWheel() {
     return true;
 }
 
+namespace {
+BOOL CALLBACK EnumWheelFfbAxesCb(LPCDIDEVICEOBJECTINSTANCEA obj, LPVOID pvRef) {
+    if (!obj || !pvRef) return DIENUM_CONTINUE;
+    if ((obj->dwType & DIDFT_FFACTUATOR) == 0) return DIENUM_CONTINUE;
+    auto* mask = static_cast<int*>(pvRef);
+    if (obj->guidType == GUID_XAxis) *mask |= (1 << 0);
+    else if (obj->guidType == GUID_YAxis) *mask |= (1 << 1);
+    else if (obj->guidType == GUID_ZAxis) *mask |= (1 << 2);
+    else if (obj->guidType == GUID_RxAxis) *mask |= (1 << 3);
+    else if (obj->guidType == GUID_RyAxis) *mask |= (1 << 4);
+    else if (obj->guidType == GUID_RzAxis) *mask |= (1 << 5);
+    return DIENUM_CONTINUE;
+}
+
+bool ContainsCaseInsensitive(const std::string& hay, const std::string& needle) {
+    if (needle.empty()) return false;
+    auto it = std::search(hay.begin(), hay.end(), needle.begin(), needle.end(),
+        [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); });
+    return it != hay.end();
+}
+}  // namespace
+
 bool WheelDirectInput::InitFFB(GUID guid, DIAxis ffAxis) {
+    // Allow FreeformEngine (GTAV_Peripherals.ini) to override or auto-resolve the FFB wheel & axis
+    std::string prefGuid, prefName, prefAxis;
+    bool prefInv = false;
+    if (FreeformEngine::GetPreferredFfbTarget(prefGuid, prefName, prefAxis, prefInv)) {
+        if (!prefAxis.empty()) {
+            DIAxis parsedAx = StringToAxis(prefAxis);
+            if (parsedAx < UNKNOWN_AXIS) ffAxis = parsedAx;
+        }
+        if (!prefGuid.empty()) {
+            for (const auto& [candGuid, candDev] : mDirectInputDeviceInstances) {
+                if (ContainsCaseInsensitive(GUID2String(candGuid), prefGuid)) {
+                    guid = candGuid;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Universal wheel auto-fallback: if saved GUID0 is missing (different USB port or another user's wheel),
+    // automatically match by product/instance name or pick the first connected DirectInput wheel with FFB actuators.
+    if (!GetDeviceInfo(guid)) {
+        GUID bestGuid = GUID_NULL;
+        GUID firstFfbGuid = GUID_NULL;
+        for (const auto& [candGuid, candDev] : mDirectInputDeviceInstances) {
+            if (!candDev.Device) continue;
+            DIDEVCAPS caps{};
+            caps.dwSize = sizeof(DIDEVCAPS);
+            bool hasFfb = SUCCEEDED(candDev.Device->GetCapabilities(&caps)) && ((caps.dwFlags & DIDC_FORCEFEEDBACK) != 0);
+            int axMask = 0;
+            candDev.Device->EnumObjects(EnumWheelFfbAxesCb, &axMask, DIDFT_AXIS | DIDFT_FFACTUATOR);
+            if (axMask != 0) hasFfb = true;
+            if (!hasFfb) continue;
+
+            if (firstFfbGuid == GUID_NULL) firstFfbGuid = candGuid;
+            std::string pName = candDev.DeviceInstance.tszProductName;
+            std::string iName = candDev.DeviceInstance.tszInstanceName;
+            if (!prefName.empty() && (ContainsCaseInsensitive(pName, prefName) || ContainsCaseInsensitive(iName, prefName))) {
+                bestGuid = candGuid;
+                break;
+            }
+        }
+        GUID chosen = (bestGuid != GUID_NULL) ? bestGuid : firstFfbGuid;
+        if (chosen != GUID_NULL) {
+            logger.Write(INFO, "[Wheel] Auto-resolved FFB device to %s", GUID2String(chosen).c_str());
+            guid = chosen;
+        }
+    }
+
+    auto eCheck = GetDeviceInfo(guid);
+    if (eCheck && eCheck->Device) {
+        int axMask = 0;
+        eCheck->Device->EnumObjects(EnumWheelFfbAxesCb, &axMask, DIDFT_AXIS | DIDFT_FFACTUATOR);
+        auto axisBit = [](DIAxis a) -> int {
+            switch (a) {
+                case lX: return 0; case lY: return 1; case lZ: return 2;
+                case lRx: return 3; case lRy: return 4; case lRz: return 5;
+                default: return -1;
+            }
+        };
+        int curBit = axisBit(ffAxis);
+        if (axMask != 0 && (curBit < 0 || (axMask & (1 << curBit)) == 0)) {
+            const DIAxis kOrder[] = { lX, lY, lZ, lRx, lRy, lRz };
+            for (int b = 0; b < 6; ++b) {
+                if (axMask & (1 << b)) {
+                    ffAxis = kOrder[b];
+                    logger.Write(INFO, "[Wheel] Auto-selected hardware FFB actuator axis: %s", DIAxisHelper[ffAxis].c_str());
+                    break;
+                }
+            }
+        } else if (ffAxis >= UNKNOWN_AXIS) {
+            ffAxis = lX;
+        }
+    }
+
     if (ffbDevice == guid && ffbAxis == ffAxis) {
         logger.Write(DEBUG, "[Wheel] FFB already initialized");
         logger.Write(INFO, "    GUID: %s", GUID2String(guid).c_str());
@@ -324,6 +422,17 @@ bool WheelDirectInput::InitFFB(GUID guid, DIAxis ffAxis) {
     if (!e) {
         logger.Write(WARN, "[Wheel] Device assigned to FFB not found (%s)", GUID2String(guid).c_str());
         return false;
+    }
+
+    // Disable vendor OS auto-centering spring so Logitech / Thrustmaster / Moza / Fanatec drivers don't fight GTA V FFB
+    if (e->Device) {
+        DIPROPDWORD autoCenter{};
+        autoCenter.diph.dwSize = sizeof(DIPROPDWORD);
+        autoCenter.diph.dwHeaderSize = sizeof(DIPROPHEADER);
+        autoCenter.diph.dwObj = 0;
+        autoCenter.diph.dwHow = DIPH_DEVICE;
+        autoCenter.dwData = DIPROPAUTOCENTER_OFF;
+        e->Device->SetProperty(DIPROP_AUTOCENTER, &autoCenter.diph);
     }
 
     logger.Write(INFO, "[Wheel] Initializing FFB effects");
@@ -682,6 +791,14 @@ bool WheelDirectInput::createEffects(GUID device, DIAxis ffAxis) {
             &ffbEffectInfo.DamperEffectInterface,
             nullptr);
         if (FAILED(hr) || !ffbEffectInfo.DamperEffectInterface) {
+            // Fallback to GUID_Damper for wheels (DFGT, Thrustmaster, Moza, Simagic) that expose Damper instead of Friction
+            hr = e->Device->CreateEffect(
+                GUID_Damper,
+                &ffbEffectInfo.DamperEffect,
+                &ffbEffectInfo.DamperEffectInterface,
+                nullptr);
+        }
+        if (FAILED(hr) || !ffbEffectInfo.DamperEffectInterface) {
             logCreateEffectError(hr, "damper");
         }
         else {
@@ -695,6 +812,14 @@ bool WheelDirectInput::createEffects(GUID device, DIAxis ffAxis) {
             &ffbEffectInfo.CollisionEffect,
             &ffbEffectInfo.CollisionEffectInterface,
             nullptr);
+        if (FAILED(hr) || !ffbEffectInfo.CollisionEffectInterface) {
+            // Fallback to GUID_Sine if Square periodic effect is unsupported on the wheel driver
+            hr = e->Device->CreateEffect(
+                GUID_Sine,
+                &ffbEffectInfo.CollisionEffect,
+                &ffbEffectInfo.CollisionEffectInterface,
+                nullptr);
+        }
         if (FAILED(hr) || !ffbEffectInfo.CollisionEffectInterface) {
             logCreateEffectError(hr, "collision");
         }
@@ -719,6 +844,9 @@ void WheelDirectInput::SetConstantForce(GUID device, DIAxis ffAxis, int force) {
         !ffbEffectInfo.ConstantForceEffectInterface)
         return;
 
+    if (FreeformEngine::IsFfbInverted()) {
+        force = -force;
+    }
     force = std::clamp(force, -10000, 10000);
 
     if (mLut.size() == outputLutSize) {

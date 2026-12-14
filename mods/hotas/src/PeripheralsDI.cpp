@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #ifdef _WIN32
@@ -25,6 +26,8 @@ struct PDI_DeviceInfo {
     int numPovs;
     int axisMask;
     int connected;
+    int hasFfb;
+    int ffbAxisMask;
 };
 
 struct PDI_DeviceState {
@@ -123,8 +126,24 @@ struct ManagedDev {
     DIDEVICEINSTANCEA inst{};
     std::unique_ptr<DIDevice> dev;
     bool connected = false;
+    bool hasFfb = false;
+    int ffbAxisMask = 0;
 };
 std::vector<ManagedDev> g_devs;
+
+BOOL CALLBACK EnumFfbActuatorCb(LPCDIDEVICEOBJECTINSTANCEA obj, LPVOID pvRef) {
+    if (!obj || !pvRef) return DIENUM_CONTINUE;
+    if ((obj->dwType & DIDFT_FFACTUATOR) == 0) return DIENUM_CONTINUE;
+    int* mask = static_cast<int*>(pvRef);
+    if (obj->guidType == GUID_XAxis) *mask |= (1 << 0);
+    else if (obj->guidType == GUID_YAxis) *mask |= (1 << 1);
+    else if (obj->guidType == GUID_ZAxis) *mask |= (1 << 2);
+    else if (obj->guidType == GUID_RxAxis) *mask |= (1 << 3);
+    else if (obj->guidType == GUID_RyAxis) *mask |= (1 << 4);
+    else if (obj->guidType == GUID_RzAxis) *mask |= (1 << 5);
+    else if (obj->guidType == GUID_Slider) *mask |= (1 << 6);
+    return DIENUM_CONTINUE;
+}
 
 // Cached GTAV_HOTAS.ini for legacy preview
 std::string g_cachedIniPath;
@@ -188,6 +207,17 @@ int RescanLocked() {
         std::string err;
         // Open in Gears native [0, 65535] range so calibration and preview are exact
         md.connected = md.dev->Open(g_di, inst, g_hwnd, &err, 0, 65535);
+        if (md.connected && md.dev && md.dev->dev) {
+            DIDEVCAPS caps{};
+            caps.dwSize = sizeof(DIDEVCAPS);
+            if (SUCCEEDED(md.dev->dev->GetCapabilities(&caps))) {
+                md.hasFfb = (caps.dwFlags & DIDC_FORCEFEEDBACK) != 0;
+            }
+            int ffbMask = 0;
+            md.dev->dev->EnumObjects(EnumFfbActuatorCb, &ffbMask, DIDFT_AXIS | DIDFT_FFACTUATOR);
+            md.ffbAxisMask = ffbMask;
+            if (ffbMask != 0) md.hasFfb = true;
+        }
         g_devs.push_back(std::move(md));
     }
     return static_cast<int>(g_devs.size());
@@ -316,7 +346,119 @@ PDI_API int PDI_GetDeviceInfo(int idx, PDI_DeviceInfo* out) {
             if (md.dev->hasAxis[a]) mask |= (1 << a);
         out->axisMask = mask;
         out->connected = md.connected && md.dev->IsOpen() ? 1 : 0;
+        out->hasFfb = md.hasFfb ? 1 : 0;
+        out->ffbAxisMask = md.ffbAxisMask;
     }
+    return 1;
+}
+
+// Plays a gentle 350ms Left -> Right constant-force verification kick on any DirectInput FFB wheel.
+// Requires the top-level foreground HWND of the Manager window for DISCL_EXCLUSIVE | DISCL_FOREGROUND.
+PDI_API int PDI_TestFfbPulse(void* hwndPtr, int idx, int axisIndex, int invert) {
+    GUID targetGuid{};
+    IDirectInput8A* di = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        if (!g_di || idx < 0 || idx >= static_cast<int>(g_devs.size())) return 0;
+        targetGuid = g_devs[idx].inst.guidInstance;
+        di = g_di;
+        di->AddRef();
+    }
+
+    HWND fgHwnd = static_cast<HWND>(hwndPtr);
+    if (!fgHwnd || !IsWindow(fgHwnd)) fgHwnd = GetForegroundWindow();
+    if (!fgHwnd) { di->Release(); return 0; }
+
+    IDirectInputDevice8A* ffbDev = nullptr;
+    if (FAILED(di->CreateDevice(targetGuid, &ffbDev, nullptr)) || !ffbDev) {
+        di->Release();
+        return 0;
+    }
+    if (FAILED(ffbDev->SetDataFormat(&c_dfDIJoystick2)) ||
+        FAILED(ffbDev->SetCooperativeLevel(fgHwnd, DISCL_EXCLUSIVE | DISCL_FOREGROUND))) {
+        ffbDev->Release();
+        di->Release();
+        return 0;
+    }
+
+    DIPROPDWORD autoCenter{};
+    autoCenter.diph.dwSize = sizeof(DIPROPDWORD);
+    autoCenter.diph.dwHeaderSize = sizeof(DIPROPHEADER);
+    autoCenter.diph.dwObj = 0;
+    autoCenter.diph.dwHow = DIPH_DEVICE;
+    autoCenter.dwData = DIPROPAUTOCENTER_OFF;
+    ffbDev->SetProperty(DIPROP_AUTOCENTER, &autoCenter.diph);
+
+    if (FAILED(ffbDev->Acquire())) {
+        ffbDev->Release();
+        di->Release();
+        return 0;
+    }
+
+    DWORD axisOfs = DIJOFS_X;
+    switch (axisIndex) {
+        case 0: axisOfs = DIJOFS_X; break;
+        case 1: axisOfs = DIJOFS_Y; break;
+        case 2: axisOfs = DIJOFS_Z; break;
+        case 3: axisOfs = DIJOFS_RX; break;
+        case 4: axisOfs = DIJOFS_RY; break;
+        case 5: axisOfs = DIJOFS_RZ; break;
+        default: axisOfs = DIJOFS_X; break;
+    }
+
+    DWORD rgdwAxes[1] = { axisOfs };
+    LONG rglDir[1] = { 0 };
+    DICONSTANTFORCE cf{ 0 };
+    DIEFFECT eff{};
+    eff.dwSize = sizeof(DIEFFECT);
+    eff.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
+    eff.dwDuration = INFINITE;
+    eff.dwGain = DI_FFNOMINALMAX;
+    eff.dwTriggerButton = DIEB_NOTRIGGER;
+    eff.cAxes = 1;
+    eff.rgdwAxes = rgdwAxes;
+    eff.rglDirection = rglDir;
+    eff.cbTypeSpecificParams = sizeof(DICONSTANTFORCE);
+    eff.lpvTypeSpecificParams = &cf;
+
+    IDirectInputEffect* diEff = nullptr;
+    if (FAILED(ffbDev->CreateEffect(GUID_ConstantForce, &eff, &diEff, nullptr)) || !diEff) {
+        ffbDev->Unacquire();
+        ffbDev->Release();
+        di->Release();
+        return 0;
+    }
+
+    int sign = invert ? -1 : 1;
+    std::thread([di, ffbDev, diEff, axisOfs, sign]() {
+        auto setMag = [&](LONG mag) {
+            DWORD ax[1] = { axisOfs };
+            LONG dir[1] = { 0 };
+            DICONSTANTFORCE p{ mag };
+            DIEFFECT e{};
+            e.dwSize = sizeof(DIEFFECT);
+            e.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
+            e.cAxes = 1;
+            e.rgdwAxes = ax;
+            e.rglDirection = dir;
+            e.cbTypeSpecificParams = sizeof(DICONSTANTFORCE);
+            e.lpvTypeSpecificParams = &p;
+            diEff->SetParameters(&e, DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+        };
+        setMag(4200 * sign);   // Pull left first
+        Sleep(170);
+        setMag(0);
+        Sleep(50);
+        setMag(-4200 * sign);  // Pull right second
+        Sleep(170);
+        setMag(0);
+        diEff->Stop();
+        diEff->Release();
+        ffbDev->Unacquire();
+        ffbDev->Release();
+        di->Release();
+    }).detach();
+
     return 1;
 }
 

@@ -2,6 +2,27 @@
 
 All notable changes to **GTAV Peripherals** are documented in this file.
 
+## [1.0.1] - 2026-12-13
+
+### Added
+- **Universal DirectInput Force Feedback & FFB Hardware Wizard**:
+  - Auto-detects DirectInput FFB capability (`DIDC_FORCEFEEDBACK`) and hardware `DIDFT_FFACTUATOR` axis across any wheel (Logitech, Thrustmaster, Fanatec, Moza, Simucube, OSW), automatically falling back to `GUID_Damper` / `GUID_Sine` when `GUID_Friction` / `GUID_Square` are unsupported, and disables OS auto-center spring (`DIPROPAUTOCENTER_OFF`).
+  - Added an **FFB Hardware Wizard** sub-tab with **Send Test FFB Pulse (Left -> Right)** and **Invert Force Feedback Direction** toggle.
+- **Per-Category Force Feedback + Advanced Action Sliders & Car-Mode Inheritance**:
+  - Every vehicle category now has its own **Force Feedback** sub-tab with an **Overall Intensity** slider (`0%–200%`) and an expandable **Advanced FFB Action Tuning** toggle (cornering grip, tire skidding, engine idling, engine revving, **gear-shift torque kick & rev-limiter bounce**, **waves lapping & hull chop**, water breaching, turbulence buffeting, road detail, crashing, and dampers).
+  - **Car-Mode Inheritance**: **Flying Cars** and **Sub-Cars** automatically inherit your **Cars & Trucks** Force Feedback profile when driving on land in Ground Mode.
+- **First-Time & Hardware Rig Setup Popup**:
+  - Auto-opens on first launch, when connected DirectInput hardware changes, or after resetting settings to defaults (also accessible anytime via **Setup Wizard** in the header).
+  - Lets users pick `Wheel + HOTAS`, `Wheel Only` (auto-disables Plane/Heli), or `HOTAS Only` (auto-disables Road/Bike/Bicycle) and apply hardware starter presets.
+- **Bundled Hardware Starter Presets**:
+  - Mix-and-match Wheel & HOTAS presets including **Logitech Driving Force GT (DFGT)**, **Logitech G920 / G29 / G923**, **Thrustmaster T300RS / TX / T248 / T150 / TMX**, **Fanatec CSL DD / GT DD Pro**, **Moza R3 / R5 / R9 / R12**, **Thrustmaster T.Flight**, **T.16000M + TWCS**, **Logitech X52 / X56**, **Extreme 3D Pro**, and **VKB Gladiator NXT EVO**.
+
+### Changed
+- **Refined Visual Language & Windows System Theme Sync**:
+  - Automatically follows your Windows Light/Dark app theme in real time (`AppsUseLightTheme` + `SystemEvents.UserPreferenceChanged`) with rounded corners, consistent margins, pill sub-tabs, and Google-primary accents while preserving full live vehicle visualizers on every vehicle page.
+- **Connected-Only Header Chips**:
+  - Replaced disconnected red `D0`/`D1` chips in the top header bar with clean green pills shown **only** for connected controllers.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added

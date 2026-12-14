@@ -1,24 +1,22 @@
 // ============================================================================
 // MainWindow.Devices.cs
-// Live DirectInput polling (60 Hz), hardware device cards, D0..D15 slot
-// status badges, live input event log, and vehicle visualizer evaluation.
+// Live DirectInput polling (60 Hz), hardware device cards, connected-only
+// header pills, FFB device selector sync, live input event log, and visualizers.
 // ============================================================================
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
-using System.Globalization;
-using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Shapes;
 using GTAVPeripheralsManager.Models;
 using GTAVPeripheralsManager.Native;
 using GTAVPeripheralsManager.Services;
-using Microsoft.Win32;
 
 namespace GTAVPeripheralsManager;
+
 public partial class MainWindow
 {
     // ------------------------------------------------------------------------
@@ -48,19 +46,37 @@ public partial class MainWindow
             {
                 DirectInputBridge.PDI_GetDeviceState(i, out var st);
                 _devices.Add((info, st));
-                sigParts.Add($"{info.GuidStr}:{info.Connected}:{info.NumButtons}:{info.AxisMask}");
+                sigParts.Add($"{info.GuidStr}:{info.Connected}:{info.NumButtons}:{info.AxisMask}:{info.HasFfb}:{info.FfbAxisMask}");
             }
         }
 
         string sig = string.Join("|", sigParts);
-        if (sig != _deviceSignature)
+        bool changed = sig != _deviceSignature;
+        if (changed)
         {
             _deviceSignature = sig;
             RebuildAllDeviceHosts();
         }
         UpdateDeviceSlotStatuses();
-        UpdateHeaderBadges();
+        if (changed)
+            UpdateHeaderBadges();
     }
+
+    private string BuildConnectedHardwareSignature()
+    {
+        var connected = _devices
+            .Where(d => d.Info.Connected != 0)
+            .Select(d => $"{d.Info.ProductName.Trim()}|{d.Info.GuidStr.Trim()}")
+            .OrderBy(s => s, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return string.Join(";", connected);
+    }
+
+    private IReadOnlyList<(string Name, string Guid, bool HasFfb)> GetConnectedDeviceTuples() =>
+        _devices
+            .Where(d => d.Info.Connected != 0)
+            .Select(d => (d.Info.ProductName, d.Info.GuidStr, d.Info.HasFfb != 0))
+            .ToList();
 
     private int ResolveDeviceSlotRawIndex(int slot)
     {
@@ -92,50 +108,109 @@ public partial class MainWindow
             if (raw >= 0)
             {
                 slot.IsConnected = true;
-                slot.LiveStatus = $"Connected [#{raw}] {_devices[raw].Info.ProductName}";
+                string ffbTag = _devices[raw].Info.HasFfb != 0 ? " [FFB]" : "";
+                slot.LiveStatus = $"Connected [#{raw}] {_devices[raw].Info.ProductName}{ffbTag}";
             }
             else
             {
                 slot.IsConnected = false;
                 slot.LiveStatus = string.IsNullOrWhiteSpace(slot.Name) && string.IsNullOrWhiteSpace(slot.Guid)
                     ? "(Unassigned)"
-                    : "Waiting / disconnected";
+                    : "Not connected";
             }
         }
     }
 
+    // Renders ONLY connected devices in the top header bar (no disconnected chips!)
     private void UpdateHeaderBadges()
     {
-        static void SetBadge(Border bd, TextBlock txt, DeviceSlotModel slot, bool isConnected, string label)
+        if (ConnectedDevicesStrip == null) return;
+        ConnectedDevicesStrip.Children.Clear();
+
+        var shownRawIndices = new HashSet<int>();
+        var greenDotBrush = ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53));
+        var pillBg = ThemeService.GetBrush("TintGreenBg", Colors.Transparent);
+        var pillBd = ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53));
+        var textPrimary = ThemeService.GetBrush("TextPrimary", Colors.White);
+
+        void AddConnectedPill(string prefix, PDI_DeviceInfo info)
         {
-            bd.Background = isConnected ? BrushBadgeOkBg : BrushBadgeMissBg;
-            bd.BorderBrush = isConnected ? BrushBadgeOkBd : BrushBadgeMissBd;
-            txt.Text = label;
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            row.Children.Add(new Ellipse
+            {
+                Width = 8,
+                Height = 8,
+                Fill = greenDotBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+            row.Children.Add(new TextBlock
+            {
+                Text = $"{prefix} · {ShortName(info.ProductName)}",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = textPrimary
+            });
+
+            ConnectedDevicesStrip.Children.Add(new Border
+            {
+                Background = pillBg,
+                BorderBrush = pillBd,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 4, 10, 4),
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = $"{info.ProductName}\nGUID: {info.GuidStr}{(info.HasFfb != 0 ? "\nForce Feedback Capable" : "")}",
+                Child = row
+            });
         }
 
-        var d0 = Peripherals.Devices[0];
-        var d1 = Peripherals.Devices[1];
-        SetBadge(D0Badge, D0BadgeText, d0, d0.IsConnected,
-            d0.IsConnected ? $"D0: {ShortName(d0.Name)}" : $"D0: {(string.IsNullOrWhiteSpace(d0.Name) ? "Empty" : d0.Name)} (Off)");
-        SetBadge(D1Badge, D1BadgeText, d1, d1.IsConnected,
-            d1.IsConnected ? $"D1: {ShortName(d1.Name)}" : $"D1: {(string.IsNullOrWhiteSpace(d1.Name) ? "Empty" : d1.Name)} (Off)");
-
-        int extraConn = Peripherals.Devices.Skip(2).Count(d => d.IsConnected);
-        if (extraConn > 0)
+        // 1. Connected assigned slots (D0..D15)
+        foreach (var slot in Peripherals.Devices)
         {
-            DExtraBadge.Visibility = Visibility.Visible;
-            DExtraBadgeText.Text = $"+{extraConn} more";
+            int raw = ResolveDeviceSlotRawIndex(slot.SlotIndex);
+            if (raw >= 0 && shownRawIndices.Add(raw))
+                AddConnectedPill(slot.SlotTag, _devices[raw].Info);
         }
-        else
+
+        // 2. Any other connected DirectInput controller not yet assigned to a slot
+        for (int i = 0; i < _devices.Count; i++)
         {
-            DExtraBadge.Visibility = Visibility.Collapsed;
+            if (_devices[i].Info.Connected != 0 && shownRawIndices.Add(i))
+                AddConnectedPill("USB", _devices[i].Info);
+        }
+
+        if (ConnectedDevicesStrip.Children.Count == 0)
+        {
+            ConnectedDevicesStrip.Children.Add(new TextBlock
+            {
+                Text = "No controllers connected",
+                FontSize = 11.5,
+                Foreground = ThemeService.GetBrush("TextMuted", Colors.Gray),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
         }
     }
 
     private static string ShortName(string s)
     {
-        if (string.IsNullOrWhiteSpace(s)) return "Ready";
-        return s.Length <= 22 ? s : s[..20] + "..";
+        if (string.IsNullOrWhiteSpace(s)) return "Controller";
+        string clean = s.Trim();
+        return clean.Length <= 22 ? clean : clean[..20] + "..";
+    }
+
+    private static string DescribeFfbAxes(int ffbAxisMask)
+    {
+        if (ffbAxisMask == 0) return "none reported";
+        var names = new List<string>();
+        for (int a = 0; a < Math.Min(6, DirectInputBridge.GearsAxisNames.Length); a++)
+        {
+            if ((ffbAxisMask & (1 << a)) != 0)
+                names.Add(DirectInputBridge.GearsAxisNames[a]);
+        }
+        return names.Count > 0 ? string.Join(", ", names) : "lX";
     }
 
     private void RebuildAllDeviceHosts()
@@ -147,12 +222,17 @@ public partial class MainWindow
         {
             DevicesHost.Children.Add(new Border
             {
-                Background = BrushBadgeMissBg,
-                BorderBrush = BrushBadgeMissBd,
+                Background = ThemeService.GetBrush("BgCard", Colors.Transparent),
+                BorderBrush = ThemeService.GetBrush("BorderBrushSubtle", Colors.Gray),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(12),
-                Child = new TextBlock { Text = "No DirectInput controllers detected. Plug in your wheel/HOTAS/gamepad and click Rescan Devices." }
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(14),
+                Child = new TextBlock
+                {
+                    Text = "No DirectInput controllers detected. Plug in your steering wheel, HOTAS, or joystick and click Rescan.",
+                    TextWrapping = TextWrapping.Wrap,
+                    Foreground = ThemeService.GetBrush("TextMuted", Colors.Gray)
+                }
             });
         }
         else
@@ -165,44 +245,123 @@ public partial class MainWindow
         DeviceSlotConnectedCombo.ItemsSource = items;
         if (items.Count > 0 && DeviceSlotConnectedCombo.SelectedIndex < 0)
             DeviceSlotConnectedCombo.SelectedIndex = 0;
+
+        // Populate FFB Hardware Wizard dropdown (FFB-capable devices listed first!)
+        if (FfbDeviceCombo != null)
+        {
+            var ffbOrdered = items
+                .OrderByDescending(o => o.Info.HasFfb != 0)
+                .ThenBy(o => o.Index)
+                .ToList();
+            FfbDeviceCombo.ItemsSource = ffbOrdered;
+
+            ConnectedDeviceOption? match = null;
+            if (!string.IsNullOrWhiteSpace(Peripherals.FfbDeviceGuid))
+                match = ffbOrdered.FirstOrDefault(o => string.Equals(o.Info.GuidStr, Peripherals.FfbDeviceGuid, StringComparison.OrdinalIgnoreCase));
+            if (match == null && !string.IsNullOrWhiteSpace(Peripherals.FfbDeviceName))
+                match = ffbOrdered.FirstOrDefault(o => o.Info.ProductName.Contains(Peripherals.FfbDeviceName, StringComparison.OrdinalIgnoreCase));
+            if (match == null)
+            {
+                int d1Raw = ResolveDeviceSlotRawIndex(1);
+                if (d1Raw >= 0)
+                    match = ffbOrdered.FirstOrDefault(o => o.Index == d1Raw);
+            }
+            match ??= ffbOrdered.FirstOrDefault(o => o.Info.HasFfb != 0) ?? ffbOrdered.FirstOrDefault();
+
+            _suppressFfbComboSync = true;
+            try
+            {
+                FfbDeviceCombo.SelectedItem = match;
+            }
+            finally
+            {
+                _suppressFfbComboSync = false;
+            }
+            UpdateFfbCapabilityStatus(match);
+        }
+    }
+
+    private void UpdateFfbCapabilityStatus(ConnectedDeviceOption? opt)
+    {
+        if (FfbCapabilityStatusText == null) return;
+        if (opt == null)
+        {
+            FfbCapabilityStatusText.Text = "No DirectInput controller connected. Plug in your steering wheel and click Rescan.";
+            return;
+        }
+
+        if (opt.Info.HasFfb != 0)
+        {
+            FfbCapabilityStatusText.Text =
+                $"✓ Hardware Force Feedback supported on [{opt.Info.ProductName}] — Reported FFB actuator axes: {DescribeFfbAxes(opt.Info.FfbAxisMask)}";
+        }
+        else
+        {
+            FfbCapabilityStatusText.Text =
+                $"Note: [{opt.Info.ProductName}] did not report DirectInput FFB actuators (check wheel USB power or manufacturer driver if this is an FFB wheel).";
+        }
     }
 
     private void AddDeviceCardToHost(Panel host, int diIdx, PDI_DeviceInfo info)
     {
         var card = new DeviceCardRefs { DeviceIndex = diIdx, Info = info };
         var rootPanel = new StackPanel();
+        var mutedBrush = ThemeService.GetBrush("TextMuted", Colors.Gray);
+        var blueBrush = ThemeService.GetBrush("AccentBlue", Color.FromRgb(0x42, 0x85, 0xF4));
 
-        var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
-        var title = new TextBlock { Text = $"[{diIdx}] {info.ProductName}", FontWeight = FontWeights.Bold, FontSize = 13 };
+        var headerDock = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+        var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
+        titleRow.Children.Add(new TextBlock { Text = $"[{diIdx}] {info.ProductName}", FontWeight = FontWeights.Bold, FontSize = 13 });
+        if (info.HasFfb != 0)
+        {
+            titleRow.Children.Add(new Border
+            {
+                Background = ThemeService.GetBrush("TintBlueBg", Colors.Transparent),
+                BorderBrush = blueBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 1, 6, 1),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = $"FFB · {DescribeFfbAxes(info.FfbAxisMask)}",
+                    FontSize = 10,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = blueBrush
+                }
+            });
+        }
+
         var meta = new TextBlock
         {
             Text = $"Buttons: {info.NumButtons}  POVs: {info.NumPovs}",
-            Foreground = BrushMuted,
+            Foreground = mutedBrush,
             FontSize = 11,
             HorizontalAlignment = HorizontalAlignment.Right
         };
         DockPanel.SetDock(meta, Dock.Right);
         headerDock.Children.Add(meta);
-        headerDock.Children.Add(title);
+        headerDock.Children.Add(titleRow);
         rootPanel.Children.Add(headerDock);
 
         rootPanel.Children.Add(new TextBlock
         {
             Text = $"GUID: {info.GuidStr}",
-            Foreground = BrushMuted,
+            Foreground = mutedBrush,
             FontSize = 10.5,
-            Margin = new Thickness(0, 0, 0, 6)
+            Margin = new Thickness(0, 0, 0, 8)
         });
 
         for (int a = 0; a < 8; a++)
         {
             if ((info.AxisMask & (1 << a)) == 0) continue;
-            var row = new Grid { Margin = new Thickness(0, 0, 0, 3) };
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 4) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
 
-            var nameTxt = new TextBlock { Text = DirectInputBridge.HotasAxisNames[a], FontSize = 11, Foreground = Brushes.LightSteelBlue };
+            var nameTxt = new TextBlock { Text = DirectInputBridge.HotasAxisNames[a], FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = blueBrush };
             var bar = new ProgressBar { Minimum = 0, Maximum = 65535, Value = 32767, Height = 11, Margin = new Thickness(6, 0, 8, 0) };
             var valTxt = new TextBlock { Text = "raw 32767 (+0.00)", FontFamily = new FontFamily("Consolas"), FontSize = 11 };
 
@@ -225,8 +384,8 @@ public partial class MainWindow
                 Text = "POV0: centered",
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 11.5,
-                Margin = new Thickness(0, 3, 0, 4),
-                Foreground = new SolidColorBrush(Color.FromRgb(0x93, 0xC5, 0xFD))
+                Margin = new Thickness(0, 4, 0, 6),
+                Foreground = blueBrush
             };
             rootPanel.Children.Add(card.PovText);
         }
@@ -237,6 +396,8 @@ public partial class MainWindow
             var wrap = new WrapPanel();
             card.ButtonPills = new Border[btnCount];
             card.ButtonLabels = new TextBlock[btnCount];
+            var idleBg = ThemeService.GetBrush("BgPanel", Colors.Transparent);
+            var idleBd = ThemeService.GetBrush("BorderBrushSubtle", Colors.Gray);
             for (int b = 0; b < btnCount; b++)
             {
                 int capturedIdx = diIdx;
@@ -249,16 +410,17 @@ public partial class MainWindow
                     FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
                     TextAlignment = TextAlignment.Center,
-                    HorizontalAlignment = HorizontalAlignment.Center
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Foreground = mutedBrush
                 };
                 var pill = new Border
                 {
                     Width = 30,
                     Height = 22,
                     Margin = new Thickness(0, 0, 3, 3),
-                    CornerRadius = new CornerRadius(4),
-                    Background = BrushBtnIdle,
-                    BorderBrush = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)),
+                    CornerRadius = new CornerRadius(5),
+                    Background = idleBg,
+                    BorderBrush = idleBd,
                     BorderThickness = new Thickness(1),
                     Cursor = Cursors.Hand,
                     Child = lbl
@@ -273,12 +435,12 @@ public partial class MainWindow
 
         host.Children.Add(new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x18, 0x21, 0x2F)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(0x2E, 0x3C, 0x52)),
+            Background = ThemeService.GetBrush("BgCard", Colors.Transparent),
+            BorderBrush = ThemeService.GetBrush("BorderBrushSubtle", Colors.Gray),
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(0, 0, 0, 8),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 10, 12, 10),
+            Margin = new Thickness(0, 0, 0, 10),
             Child = rootPanel
         });
         _allDeviceCards.Add(card);
@@ -286,6 +448,10 @@ public partial class MainWindow
 
     private void UpdateLiveTesterUI()
     {
+        var activeBtnBrush = ThemeService.GetBrush("AccentBlue", Color.FromRgb(0x42, 0x85, 0xF4));
+        var idleBtnBrush = ThemeService.GetBrush("BgPanel", Colors.Transparent);
+        var mutedBrush = ThemeService.GetBrush("TextMuted", Colors.Gray);
+
         foreach (var card in _allDeviceCards)
         {
             if (card.DeviceIndex >= _devices.Count) continue;
@@ -315,8 +481,8 @@ public partial class MainWindow
             for (int b = 0; b < card.ButtonPills.Length; b++)
             {
                 bool down = st.Buttons != null && st.Buttons[b] != 0;
-                card.ButtonPills[b].Background = down ? BrushBtnActive : BrushBtnIdle;
-                card.ButtonLabels[b].Foreground = down ? Brushes.White : BrushMuted;
+                card.ButtonPills[b].Background = down ? activeBtnBrush : idleBtnBrush;
+                card.ButtonLabels[b].Foreground = down ? Brushes.White : mutedBrush;
             }
         }
 
@@ -479,8 +645,4 @@ public partial class MainWindow
         while (EventsListBox.Items.Count > 120)
             EventsListBox.Items.RemoveAt(EventsListBox.Items.Count - 1);
     }
-
-    // ------------------------------------------------------------------------
-    // Freeform Capture Helpers (Any Device D0..D15 + Buttons & POV0..3 Equal)
-    // ------------------------------------------------------------------------
 }

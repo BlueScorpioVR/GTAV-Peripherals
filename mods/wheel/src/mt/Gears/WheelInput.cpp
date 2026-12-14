@@ -1298,6 +1298,15 @@ void GetVehicleFFBConfig(VehicleClass cls, bool& enabled, float& intensity) {
     intensity = std::clamp(intensity, 0.0f, 2.0f);
 }
 
+FreeformEngine::FreeformFfbProfile ResolveActiveFfbProfile(VehicleClass fallbackCls) {
+    FreeformEngine::FreeformFfbProfile prof{};
+    if (FreeformEngine::GetActiveFfbProfile(prof)) {
+        return prof;
+    }
+    GetVehicleFFBConfig(fallbackCls, prof.enabled, prof.intensity);
+    return prof;
+}
+
 void WheelInput::StopFFB() {
     lastConstantForce = 0.0f;
     g_controls.PlayFFBDynamics(0, 0);
@@ -1310,11 +1319,14 @@ void WheelInput::PlayFFBGround() {
         return;
     }
 
-    bool vehEn = true;
-    float vehInt = 1.0f;
-    GetVehicleFFBConfig(g_vehData.mClass, vehEn, vehInt);
-    if (!vehEn || vehInt <= 0.001f) {
-        StopFFB();
+    const auto ffb = ResolveActiveFfbProfile(g_vehData.mClass);
+    const float vehInt = ffb.intensity;
+    if (!ffb.enabled || vehInt <= 0.001f) {
+        int recTotal = 0, recDamper = 0;
+        if (!applyEntryWheelRecenter(recTotal, recDamper)) {
+            calculateSoftLock(recTotal, recDamper);
+        }
+        g_controls.PlayFFBDynamics(std::clamp(recTotal, -10000, 10000), std::clamp(recDamper, -10000, 10000));
         return;
     }
 
@@ -1322,24 +1334,71 @@ void WheelInput::PlayFFBGround() {
         g_controls.PlayLEDs(g_vehData.mRPM, 0.45f, 0.95f);
     }
 
+    const float tSec = static_cast<float>(GetTickCount64() % 1000000ULL) * 0.001f;
+    const float speed = ENTITY::GET_ENTITY_SPEED(g_playerVehicle);
+    const bool engineOn = VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING(g_playerVehicle) != 0;
     float wheelsOffGroundRatio = getFloatingSteeredWheelsRatio(g_playerVehicle);
 
-    int detailForce = std::clamp(calculateDetail(), -g_settings.Wheel.FFB.DetailLim, g_settings.Wheel.FFB.DetailLim);
-    int satForce = calculateSat();
-    int damperForce = calculateDamper(50.0f, wheelsOffGroundRatio);
+    int detailForce = static_cast<int>(
+        std::clamp(calculateDetail(), -g_settings.Wheel.FFB.DetailLim, g_settings.Wheel.FFB.DetailLim) * ffb.detail);
+    int satForce = static_cast<int>(calculateSat() * ffb.grip);
+    int damperForce = static_cast<int>(calculateDamper(50.0f, wheelsOffGroundRatio) * ffb.damper);
 
-    // Decrease damper if sat rises, so constantForce doesn't fight against damper
-    //float damperMult = 1.0f - std::min(fabs((float)satForce), 10000.0f) / 10000.0f;
-    //damperForce = (int)(damperMult * (float)damperForce);
-
-    // Dampen suspension, minimize damper, minimize SAT
     if (hasAltInputs(g_playerVehicle)) {
         detailForce /= 10;
         satForce /= 5;
-        damperForce = g_settings.Wheel.FFB.DamperMin;
+        damperForce = static_cast<int>(g_settings.Wheel.FFB.DamperMin * ffb.damper);
     }
 
-    int totalForce = static_cast<int>(static_cast<float>(satForce + detailForce) * vehInt);
+    // 1. Tire Skidding & Loss-of-Traction Vibration (lateral slide + wheelspin + brake lockup)
+    float skidRatio = 0.0f;
+    if (wheelsOffGroundRatio < 0.95f) {
+        float latSlip = (speed > 2.2f) ? std::clamp((std::abs(g_vehData.mVelocity.x) - 0.8f) / (std::max)(3.0f, std::abs(g_vehData.mVelocity.y)), 0.0f, 1.0f) : 0.0f;
+        float spinSlip = 0.0f;
+        for (size_t i = 0; i < g_vehData.mWheelTyreSpeeds.size(); ++i) {
+            if (i < g_vehData.mWheelsOnGround.size() && !g_vehData.mWheelsOnGround[i]) continue;
+            float diff = std::abs(g_vehData.mWheelTyreSpeeds[i]) - speed;
+            if (diff > 3.5f) spinSlip = (std::max)(spinSlip, std::clamp((diff - 3.5f) / 14.0f, 0.0f, 1.0f));
+            if (i < g_vehData.mWheelsLockedUp.size() && g_vehData.mWheelsLockedUp[i] && speed > 2.0f) {
+                spinSlip = (std::max)(spinSlip, 0.85f);
+            }
+        }
+        skidRatio = (std::max)(latSlip, spinSlip);
+    }
+    int skidVib = (skidRatio > 0.02f && ffb.skid > 0.001f)
+        ? static_cast<int>(std::sin(tSec * 165.0f) * 1650.0f * skidRatio * ffb.skid)
+        : 0;
+
+    // 2. Engine Idling Thrum (strongest when stationary, fades out smoothly by 5 m/s)
+    float idleFade = engineOn ? std::clamp(1.0f - (speed / 5.0f), 0.0f, 1.0f) : 0.0f;
+    int idleVib = (idleFade > 0.01f && ffb.idle > 0.001f)
+        ? static_cast<int>(std::sin(tSec * 102.0f) * 340.0f * idleFade * ffb.idle)
+        : 0;
+
+    // 3. Engine Revving Harmonic (scales with RPM^2)
+    float rpm = std::clamp(g_vehData.mRPM, 0.0f, 1.0f);
+    int revVib = (engineOn && rpm > 0.22f && ffb.rev > 0.001f)
+        ? static_cast<int>(std::sin(tSec * (210.0f + rpm * 210.0f)) * 520.0f * (rpm * rpm) * ffb.rev)
+        : 0;
+
+    // 4. Gear-Shift Torque Kick & Rev-Limiter Bounce
+    static Vehicle s_prevShiftVeh = 0;
+    static uint8_t s_prevGear = 1;
+    int limiterVib = 0;
+    if (engineOn && ffb.shiftKick > 0.001f) {
+        if (s_prevShiftVeh == g_playerVehicle && g_vehData.mGearCurr != s_prevGear && speed > 1.8f) {
+            int kick = static_cast<int>((1800.0f + 2400.0f * g_controls.ThrottleVal) * ffb.shiftKick * vehInt);
+            g_controls.PlayFFBCollision(std::clamp(kick, 0, 10000));
+        }
+        if (rpm >= 0.98f && g_controls.ThrottleVal > 0.35f) {
+            limiterVib = static_cast<int>(std::sin(tSec * 330.0f) * 1200.0f * ffb.shiftKick);
+        }
+    }
+    s_prevShiftVeh = g_playerVehicle;
+    s_prevGear = g_vehData.mGearCurr;
+
+    int totalForce = static_cast<int>(
+        static_cast<float>(satForce + detailForce + skidVib + idleVib + revVib + limiterVib) * vehInt);
     damperForce = static_cast<int>(static_cast<float>(damperForce) * vehInt);
     // Apply entry recenter or physical soft-lock endstop AFTER intensity scaling
     if (!applyEntryWheelRecenter(totalForce, damperForce)) {
@@ -1349,20 +1408,18 @@ void WheelInput::PlayFFBGround() {
     lastConstantForce = static_cast<float>(totalForce);
     g_controls.PlayFFBDynamics(std::clamp(totalForce, -10000, 10000), std::clamp(damperForce, -10000, 10000));
 
-    const float minGforce = 5.0f;
-    const float maxGforce = 50.0f;
+    const float minGforce = 4.5f;
+    const float maxGforce = 45.0f;
     const float minForce = 500.0f;
     const float maxForce = 10000.0f;
-    float gForce = abs(g_vehData.mAcceleration.y) / 9.81f; // TODO: Average/dampen later
-    bool collision = gForce > minGforce;
-    int res = static_cast<int>(map(gForce, minGforce, maxGforce, minForce, maxForce) * g_settings.Wheel.FFB.CollisionMult * vehInt);
+    float gX = std::abs(g_vehData.mAcceleration.x) / 9.81f;
+    float gY = std::abs(g_vehData.mAcceleration.y) / 9.81f;
+    float gForce = (std::max)(gX, gY);
+    bool collision = gForce > minGforce && ffb.crash > 0.001f;
+    int res = static_cast<int>(map(gForce, minGforce, maxGforce, minForce, maxForce) *
+                               g_settings.Wheel.FFB.CollisionMult * ffb.crash * vehInt);
     if (collision) {
         g_controls.PlayFFBCollision(std::clamp(res, -10000, 10000));
-    }
-
-    if (collision) {
-        UI::Notify(DEBUG, fmt::format("Collision @ ~r~{:.3f}G~w~~n~"
-            "FFB: {}", gForce, res));
     }
 
     if (g_settings.Debug.DisplayInfo) {
@@ -1379,14 +1436,14 @@ void WheelInput::PlayFFBWater() {
         return;
     }
 
-    bool vehEn = true;
-    float vehInt = 1.0f;
-    GetVehicleFFBConfig(g_vehData.mClass, vehEn, vehInt);
-
-    // Underwater vehicles (Submarines + Stromberg/Toreador in submarine mode):
-    // ONLY FFB for breaching/entering water and hitting stuff (no continuous steering resistance).
     const bool isSub = (g_vehData.mClass == VehicleClass::Submarine) ||
                        (VEHICLE::IS_VEHICLE_IN_SUBMARINE_MODE(g_playerVehicle) != FALSE);
+    const auto ffb = ResolveActiveFfbProfile(isSub ? VehicleClass::Submarine : VehicleClass::Boat);
+    const float vehInt = ffb.intensity;
+    const float tSec = static_cast<float>(GetTickCount64() % 1000000ULL) * 0.001f;
+
+    // Underwater vehicles (Submarines + Stromberg/Toreador in submarine mode):
+    // Default FFB is water breaching + hull impacts + subtle thruster rumble (optional drag via ffb.grip).
     if (isSub) {
         static Vehicle s_prevSubVeh = 0;
         static float s_prevSubLvl = 0.0f;
@@ -1395,32 +1452,48 @@ void WheelInput::PlayFFBWater() {
         float subLvl = ENTITY::GET_ENTITY_SUBMERGED_LEVEL(g_playerVehicle);
         ULONGLONG now = GetTickCount64();
         Vector3 vel = ENTITY::GET_ENTITY_VELOCITY(g_playerVehicle);
+        Vector3 rotVel = ENTITY::GET_ENTITY_ROTATION_VELOCITY(g_playerVehicle);
         float speed = ENTITY::GET_ENTITY_SPEED(g_playerVehicle);
 
-        int recTotal = 0;
-        int recDamper = 0;
-        applyEntryWheelRecenter(recTotal, recDamper);
-        lastConstantForce = static_cast<float>(recTotal);
-        g_controls.PlayFFBDynamics(std::clamp(recTotal, -10000, 10000), std::clamp(recDamper, -10000, 10000));
+        int subForce = 0;
+        int subDamper = 0;
+        if (ffb.enabled && vehInt > 0.001f) {
+            if (ffb.grip > 0.001f && subLvl > 0.15f) {
+                subForce += static_cast<int>(calculateSatNonWheel(550, rotVel.z) * ffb.grip * vehInt);
+            }
+            if (ffb.rev > 0.001f && speed > 1.5f) {
+                float thrustFactor = std::clamp(speed / 18.0f, 0.0f, 1.0f);
+                subForce += static_cast<int>(std::sin(tSec * 145.0f) * 320.0f * thrustFactor * ffb.rev * vehInt);
+            }
+            if (ffb.damper > 0.001f) {
+                subDamper = static_cast<int>(calculateDamper(35.0f, 0.35f) * ffb.damper * vehInt);
+            }
+        }
 
-        if (vehEn && vehInt > 0.001f) {
-            if (s_prevSubVeh == g_playerVehicle && (now - s_lastBreachMs > 450ULL)) {
+        applyEntryWheelRecenter(subForce, subDamper);
+        lastConstantForce = static_cast<float>(subForce);
+        g_controls.PlayFFBDynamics(std::clamp(subForce, -10000, 10000), std::clamp(subDamper, -10000, 10000));
+
+        if (ffb.enabled && vehInt > 0.001f) {
+            if (ffb.detail > 0.001f && s_prevSubVeh == g_playerVehicle && (now - s_lastBreachMs > 450ULL)) {
                 bool crossedSurface = (s_prevSubLvl >= 0.45f && subLvl < 0.45f) ||
                                       (s_prevSubLvl <= 0.45f && subLvl > 0.45f);
                 if (crossedSurface && (std::fabs(vel.z) > 1.2f || std::fabs(subLvl - s_prevSubLvl) > 0.18f)) {
                     s_lastBreachMs = now;
-                    int splash = static_cast<int>(std::clamp(2800.0f + speed * 320.0f, 2800.0f, 9500.0f) * vehInt);
+                    int splash = static_cast<int>(std::clamp(2800.0f + speed * 320.0f, 2800.0f, 9500.0f) * ffb.detail * vehInt);
                     g_controls.PlayFFBCollision(std::clamp(splash, -10000, 10000));
                 }
             }
-            float gX = std::abs(g_vehData.mAcceleration.x) / 9.81f;
-            float gY = std::abs(g_vehData.mAcceleration.y) / 9.81f;
-            float gZ = std::abs(g_vehData.mAcceleration.z) / 9.81f;
-            float gImpact = (std::max)(gX, (std::max)(gY, gZ));
-            if (gImpact > 3.5f) {
-                int col = static_cast<int>(map(gImpact, 3.5f, 35.0f, 600.0f, 10000.0f) *
-                                           g_settings.Wheel.FFB.CollisionMult * vehInt);
-                g_controls.PlayFFBCollision(std::clamp(col, -10000, 10000));
+            if (ffb.crash > 0.001f) {
+                float gX = std::abs(g_vehData.mAcceleration.x) / 9.81f;
+                float gY = std::abs(g_vehData.mAcceleration.y) / 9.81f;
+                float gZ = std::abs(g_vehData.mAcceleration.z) / 9.81f;
+                float gImpact = (std::max)(gX, (std::max)(gY, gZ));
+                if (gImpact > 3.5f) {
+                    int col = static_cast<int>(map(gImpact, 3.5f, 35.0f, 600.0f, 10000.0f) *
+                                               g_settings.Wheel.FFB.CollisionMult * ffb.crash * vehInt);
+                    g_controls.PlayFFBCollision(std::clamp(col, -10000, 10000));
+                }
             }
         }
         s_prevSubVeh = g_playerVehicle;
@@ -1432,7 +1505,7 @@ void WheelInput::PlayFFBWater() {
         return;
     }
 
-    if (!vehEn || vehInt <= 0.001f) {
+    if (!ffb.enabled || vehInt <= 0.001f) {
         int recTotal = 0, recDamper = 0;
         if (!applyEntryWheelRecenter(recTotal, recDamper)) {
             calculateSoftLock(recTotal, recDamper);
@@ -1445,18 +1518,37 @@ void WheelInput::PlayFFBWater() {
         g_controls.PlayLEDs(g_vehData.mRPM, 0.45f, 0.95f);
     }
 
-    bool isInWater = ENTITY::GET_ENTITY_SUBMERGED_LEVEL(g_playerVehicle) > 0.10f;
-    int damperForce = calculateDamper(50.0f, isInWater ? 0.25f : 1.0f);
-    int detailForce = calculateDetail();
+    float subLevel = ENTITY::GET_ENTITY_SUBMERGED_LEVEL(g_playerVehicle);
+    bool isInWater = subLevel > 0.06f;
+    float speed = ENTITY::GET_ENTITY_SPEED(g_playerVehicle);
+    Vector3 rotVel = ENTITY::GET_ENTITY_ROTATION_VELOCITY(g_playerVehicle);
+    bool engineOn = VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING(g_playerVehicle) != 0;
 
-    int defaultGain = 750;
-    int satForce = calculateSatNonWheel(defaultGain, ENTITY::GET_ENTITY_ROTATION_VELOCITY(g_playerVehicle).z);
+    int damperForce = static_cast<int>(calculateDamper(50.0f, isInWater ? 0.25f : 1.0f) * ffb.damper);
+    int satForce = isInWater
+        ? static_cast<int>(calculateSatNonWheel(750, rotVel.z) * ffb.grip)
+        : 0;
 
-    if (!isInWater) {
-        satForce = 0;
+    // Waves Lapping & Hull Chop (gentle water swell at rest + speed-modulated wave chop when skimming)
+    int waveForce = 0;
+    if (isInWater && ffb.detail > 0.001f) {
+        float swell = std::sin(tSec * 8.2f) * 380.0f + std::sin(tSec * 13.5f) * 210.0f;
+        float chopFactor = std::clamp(speed / 16.0f, 0.0f, 1.4f);
+        float hullChop = (std::sin(tSec * (32.0f + speed * 1.4f)) * 780.0f * chopFactor) +
+                         (-rotVel.y * 950.0f + rotVel.x * 520.0f);
+        waveForce = static_cast<int>((swell + hullChop) * ffb.detail);
     }
 
-    int totalForce = static_cast<int>(static_cast<float>(satForce + detailForce) * vehInt);
+    // Marine Engine Idle & Throttle Rumble
+    float rpm = std::clamp(g_vehData.mRPM, 0.0f, 1.0f);
+    int idleVib = (engineOn && ffb.idle > 0.001f)
+        ? static_cast<int>(std::sin(tSec * 96.0f) * 310.0f * std::clamp(1.0f - speed / 6.0f, 0.15f, 1.0f) * ffb.idle)
+        : 0;
+    int revVib = (engineOn && ffb.rev > 0.001f)
+        ? static_cast<int>(std::sin(tSec * (185.0f + rpm * 165.0f)) * 480.0f * (rpm * rpm) * ffb.rev)
+        : 0;
+
+    int totalForce = static_cast<int>(static_cast<float>(satForce + waveForce + idleVib + revVib) * vehInt);
     damperForce = static_cast<int>(static_cast<float>(damperForce) * vehInt);
     if (!applyEntryWheelRecenter(totalForce, damperForce)) {
         calculateSoftLock(totalForce, damperForce);
@@ -1464,11 +1556,16 @@ void WheelInput::PlayFFBWater() {
     lastConstantForce = static_cast<float>(totalForce);
     g_controls.PlayFFBDynamics(std::clamp(totalForce, -10000, 10000), std::clamp(damperForce, -10000, 10000));
 
-    if (g_settings.Debug.DisplayInfo) {
-        UI::ShowText(0.85, 0.250, 0.4, "Alt FFB");
-        UI::ShowText(0.85, 0.275, 0.4, fmt::format("{}FFBSat:\t\t{}~w~", abs(satForce) > 10000 ? "~r~" : "~w~", satForce), 4);
-        UI::ShowText(0.85, 0.300, 0.4, fmt::format("{}FFBFin:\t\t{}~w~", abs(totalForce) > 10000 ? "~r~" : "~w~", totalForce), 4);
-        UI::ShowText(0.85, 0.325, 0.4, fmt::format("Damper:\t{}", damperForce), 4);
+    // Wake slam (jumping waves and slamming back onto water) & crash impacts
+    if (ffb.crash > 0.001f) {
+        float gY = std::abs(g_vehData.mAcceleration.y) / 9.81f;
+        float gZ = std::abs(g_vehData.mAcceleration.z) / 9.81f;
+        float gImpact = (std::max)(gY, gZ * 0.85f);
+        if (gImpact > 3.2f) {
+            int col = static_cast<int>(map(gImpact, 3.2f, 32.0f, 550.0f, 10000.0f) *
+                                       g_settings.Wheel.FFB.CollisionMult * ffb.crash * vehInt);
+            g_controls.PlayFFBCollision(std::clamp(col, -10000, 10000));
+        }
     }
 }
 
@@ -1477,41 +1574,54 @@ void WheelInput::PlayFFBAir() {
         return;
     }
 
-    bool vehEn = false;
-    float vehInt = 0.0f;
     const bool isHoverCar = (VExt::GetHoverTransformRatio(g_playerVehicle) >= 0.5f);
-    GetVehicleFFBConfig(isHoverCar ? VehicleClass::Plane : g_vehData.mClass, vehEn, vehInt);
-    if (!vehEn || vehInt <= 0.001f) {
+    const auto ffb = ResolveActiveFfbProfile(isHoverCar ? VehicleClass::Plane : g_vehData.mClass);
+    const float vehInt = ffb.intensity;
+    if (!ffb.enabled || vehInt <= 0.001f) {
         int recTotal = 0, recDamper = 0;
         applyEntryWheelRecenter(recTotal, recDamper);
         g_controls.PlayFFBDynamics(std::clamp(recTotal, -10000, 10000), std::clamp(recDamper, -10000, 10000));
         return;
     }
 
+    const float tSec = static_cast<float>(GetTickCount64() % 1000000ULL) * 0.001f;
     float speed = ENTITY::GET_ENTITY_SPEED(g_playerVehicle);
     Vector3 rotVel = ENTITY::GET_ENTITY_ROTATION_VELOCITY(g_playerVehicle);
     bool engineOn = VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING(g_playerVehicle) != 0;
+    float rpm = std::clamp(g_vehData.mRPM, 0.0f, 1.0f);
 
     float forceF = 0.0f;
     float damperF = 0.0f;
 
-    // Flying cars (Deluxo / Oppressor Mk II) use Jet / Plane aerodynamic FFB, not helicopter rotor vibration
+    // Flying cars (Deluxo / Oppressor Mk II) and Planes use Jet aerodynamic FFB
     if (g_vehData.mClass == VehicleClass::Plane || isHoverCar) {
-        float aeroForce = (-rotVel.y * 2200.0f - rotVel.z * 1200.0f) * g_settings.Wheel.FFB.SATAmpMult;
+        float aeroForce = (-rotVel.y * 2200.0f - rotVel.z * 1200.0f) * g_settings.Wheel.FFB.SATAmpMult * ffb.grip;
         int runwayDetail = 0;
-        if (g_vehData.mSuspensionTravelSpeeds.size() > 2 && VEHICLE::IS_VEHICLE_ON_ALL_WHEELS(g_playerVehicle)) {
-            runwayDetail = std::clamp(calculateDetail(), -g_settings.Wheel.FFB.DetailLim, g_settings.Wheel.FFB.DetailLim);
+        if (!isHoverCar && g_vehData.mSuspensionTravelSpeeds.size() > 2 && VEHICLE::IS_VEHICLE_ON_ALL_WHEELS(g_playerVehicle)) {
+            runwayDetail = static_cast<int>(
+                std::clamp(calculateDetail(), -g_settings.Wheel.FFB.DetailLim, g_settings.Wheel.FFB.DetailLim) * ffb.detail);
         }
-        forceF = aeroForce + static_cast<float>(runwayDetail);
-        damperF = (static_cast<float>(g_settings.Wheel.FFB.DamperMin) + (std::min)(speed, 80.0f) * 0.5f) * 35.0f;
+        // High-G / turbulence airframe buffeting (ffb.skid) + jet turbine hum (ffb.rev)
+        float turnRate = std::abs(rotVel.x) + std::abs(rotVel.y);
+        float buffet = (speed > 18.0f && ffb.skid > 0.001f)
+            ? std::sin(tSec * 128.0f) * std::clamp(turnRate * 420.0f + (speed - 18.0f) * 6.5f, 0.0f, 1400.0f) * ffb.skid
+            : 0.0f;
+        float jetHum = (engineOn && ffb.rev > 0.001f)
+            ? std::sin(tSec * (240.0f + rpm * 140.0f)) * (220.0f + rpm * 380.0f) * ffb.rev
+            : 0.0f;
+        forceF = aeroForce + static_cast<float>(runwayDetail) + buffet + jetHum;
+        damperF = (static_cast<float>(g_settings.Wheel.FFB.DamperMin) + (std::min)(speed, 80.0f) * 0.5f) * 35.0f * ffb.damper;
     }
     else {
-        float rotorVib = engineOn
-            ? std::sin(static_cast<float>(MISC::GET_GAME_TIMER()) * 0.045f) * (650.0f + g_vehData.mRPM * 1100.0f)
+        float rotorVib = (engineOn && ffb.rev > 0.001f)
+            ? std::sin(static_cast<float>(MISC::GET_GAME_TIMER()) * 0.045f) * (650.0f + rpm * 1100.0f) * ffb.rev
             : 0.0f;
-        float cyclicForce = (-rotVel.y * 1600.0f - rotVel.z * 900.0f) * g_settings.Wheel.FFB.SATAmpMult;
-        forceF = rotorVib + cyclicForce;
-        damperF = static_cast<float>(g_settings.Wheel.FFB.DamperMin) * 40.0f;
+        float cyclicForce = (-rotVel.y * 1600.0f - rotVel.z * 900.0f) * g_settings.Wheel.FFB.SATAmpMult * ffb.grip;
+        float windBuffet = (speed > 12.0f && ffb.skid > 0.001f)
+            ? std::sin(tSec * 78.0f) * std::clamp((speed - 12.0f) * 14.0f, 0.0f, 750.0f) * ffb.skid
+            : 0.0f;
+        forceF = rotorVib + cyclicForce + windBuffet;
+        damperF = static_cast<float>(g_settings.Wheel.FFB.DamperMin) * 40.0f * ffb.damper;
     }
 
     int totalForce = std::clamp(static_cast<int>(forceF * vehInt), -10000, 10000);
@@ -1520,12 +1630,15 @@ void WheelInput::PlayFFBAir() {
     lastConstantForce = static_cast<float>(totalForce);
     g_controls.PlayFFBDynamics(std::clamp(totalForce, -10000, 10000), std::clamp(damperForce, -10000, 10000));
 
-    float gY = std::abs(g_vehData.mAcceleration.y) / 9.81f;
-    float gZ = std::abs(g_vehData.mAcceleration.z) / 9.81f;
-    float gImpact = (std::max)(gY, gZ);
-    if (gImpact > 4.0f) {
-        int col = static_cast<int>(map(gImpact, 4.0f, 35.0f, 500.0f, 10000.0f) * g_settings.Wheel.FFB.CollisionMult * vehInt);
-        g_controls.PlayFFBCollision(std::clamp(col, -10000, 10000));
+    if (ffb.crash > 0.001f) {
+        float gY = std::abs(g_vehData.mAcceleration.y) / 9.81f;
+        float gZ = std::abs(g_vehData.mAcceleration.z) / 9.81f;
+        float gImpact = (std::max)(gY, gZ);
+        if (gImpact > 4.0f) {
+            int col = static_cast<int>(map(gImpact, 4.0f, 35.0f, 500.0f, 10000.0f) *
+                                       g_settings.Wheel.FFB.CollisionMult * ffb.crash * vehInt);
+            g_controls.PlayFFBCollision(std::clamp(col, -10000, 10000));
+        }
     }
 }
 
@@ -1534,17 +1647,30 @@ void WheelInput::PlayFFBBicycle() {
         return;
     }
 
-    bool vehEn = false;
-    float vehInt = 0.0f;
-    GetVehicleFFBConfig(VehicleClass::Bicycle, vehEn, vehInt);
+    const auto ffb = ResolveActiveFfbProfile(VehicleClass::Bicycle);
+    const float vehInt = ffb.intensity;
+    const float tSec = static_cast<float>(GetTickCount64() % 1000000ULL) * 0.001f;
 
     int total = 0;
     int damper = 0;
-    if (vehEn && vehInt > 0.001f) {
+    if (ffb.enabled && vehInt > 0.001f) {
         float speed = ENTITY::GET_ENTITY_SPEED(g_playerVehicle);
-        int detail = std::clamp(calculateDetail(), -g_settings.Wheel.FFB.DetailLim, g_settings.Wheel.FFB.DetailLim);
-        damper = static_cast<int>((static_cast<float>(g_settings.Wheel.FFB.DamperMin) + (std::min)(speed, 25.0f) * 1.2f) * 30.0f * vehInt);
-        total = static_cast<int>(static_cast<float>(detail) * vehInt);
+        int detail = static_cast<int>(
+            std::clamp(calculateDetail(), -g_settings.Wheel.FFB.DetailLim, g_settings.Wheel.FFB.DetailLim) * ffb.detail);
+        int skidVib = (speed > 2.0f && g_controls.BrakeVal > 0.55f && ffb.skid > 0.001f)
+            ? static_cast<int>(std::sin(tSec * 150.0f) * 950.0f * g_controls.BrakeVal * ffb.skid)
+            : 0;
+        damper = static_cast<int>((static_cast<float>(g_settings.Wheel.FFB.DamperMin) + (std::min)(speed, 25.0f) * 1.2f) *
+                                  30.0f * ffb.damper * vehInt);
+        total = static_cast<int>(static_cast<float>(detail + skidVib) * vehInt);
+
+        if (ffb.crash > 0.001f) {
+            float gImpact = (std::max)(std::abs(g_vehData.mAcceleration.y), std::abs(g_vehData.mAcceleration.z)) / 9.81f;
+            if (gImpact > 4.2f) {
+                int col = static_cast<int>(map(gImpact, 4.2f, 30.0f, 500.0f, 8500.0f) * ffb.crash * vehInt);
+                g_controls.PlayFFBCollision(std::clamp(col, -10000, 10000));
+            }
+        }
     }
 
     // Always enforce entry recenter and physical soft-lock steering stop (e.g. 180 deg on bicycles)

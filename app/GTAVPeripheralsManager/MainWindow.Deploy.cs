@@ -4,20 +4,17 @@
 // layer registration, and workspace C++/standalone build script runners.
 // ============================================================================
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using GTAVPeripheralsManager.Models;
-using GTAVPeripheralsManager.Native;
 using GTAVPeripheralsManager.Services;
 using Microsoft.Win32;
 
 namespace GTAVPeripheralsManager;
+
 public partial class MainWindow
 {
     // ------------------------------------------------------------------------
@@ -85,7 +82,7 @@ public partial class MainWindow
     {
         string? detected = DeployService.AutoDetectGtaVFolder();
         if (detected != null) { Settings.GtaVGameFolder = detected; SetStatus($"Detected GTA V: {detected}"); }
-        else SetStatus("Could not auto-detect GTA5.exe â€” please Browse...");
+        else SetStatus("Could not auto-detect GTA5.exe — please Browse...");
     }
 
     private void BrowseGtaVFolder_Click(object sender, RoutedEventArgs e)
@@ -123,17 +120,18 @@ public partial class MainWindow
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ResizeMode = ResizeMode.NoResize,
             Owner = this,
-            Background = TryFindResource("BgBase") as Brush ?? new SolidColorBrush(Color.FromRgb(0x11, 0x16, 0x1F)),
-            Foreground = TryFindResource("TextPrimary") as Brush ?? Brushes.White
+            Background = ThemeService.GetBrush("BgBase", Color.FromRgb(0x0D, 0x0F, 0x12)),
+            Foreground = ThemeService.GetBrush("TextPrimary", Colors.White)
         };
+        dlg.SourceInitialized += (_, _) => ThemeService.ApplyWindowTitleBarTheme(dlg);
 
-        var root = new StackPanel { Margin = new Thickness(18) };
+        var root = new StackPanel { Margin = new Thickness(20) };
         root.Children.Add(new TextBlock
         {
-            Text = $"âœ“ {title}",
+            Text = $"✓ {title}",
             FontSize = 16,
             FontWeight = FontWeights.Bold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x34, 0xD3, 0x99)),
+            Foreground = ThemeService.GetBrush("AccentGreen", Color.FromRgb(0x34, 0xA8, 0x53)),
             Margin = new Thickness(0, 0, 0, 6)
         });
         root.Children.Add(new TextBlock
@@ -147,7 +145,7 @@ public partial class MainWindow
             Text = isFile ? "Deployed File:" : "Deployed Folder:",
             FontSize = 11,
             FontWeight = FontWeights.Bold,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x94, 0xA3, 0xB8)),
+            Foreground = ThemeService.GetBrush("TextMuted", Colors.Gray),
             Margin = new Thickness(0, 0, 0, 4)
         });
         root.Children.Add(new TextBox
@@ -163,7 +161,7 @@ public partial class MainWindow
         var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var openBtn = new Button
         {
-            Content = "ðŸ“‚ Open File Location",
+            Content = "Open File Location",
             Style = TryFindResource("PrimaryButton") as Style,
             Padding = new Thickness(14, 6, 14, 6),
             Margin = new Thickness(0, 0, 8, 0)

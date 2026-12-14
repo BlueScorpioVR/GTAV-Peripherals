@@ -1,19 +1,20 @@
 // ============================================================================
 // MainWindow.xaml.cs
 // Main WPF window lifecycle, configuration load/save/presets, sidebar
-// navigation, interactive input capture, Guided Setup Wizard, and HUD preview.
+// navigation, Universal FFB Hardware Wizard, First-Time Setup auto-popup,
+// interactive input capture, Guided Setup Wizard, and HUD preview.
 // Split into partial classes: MainWindow.Devices.cs and MainWindow.Deploy.cs.
 // ============================================================================
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using GTAVPeripheralsManager.Models;
@@ -47,24 +48,16 @@ public partial class MainWindow : Window
     private bool _isBuilding;
     private bool _isDirty;
     private bool _suppressDirty;
-
-    private static readonly SolidColorBrush BrushBtnIdle = new(Color.FromRgb(0x1F, 0x29, 0x37));
-    private static readonly SolidColorBrush BrushBtnActive = new(Color.FromRgb(0x25, 0x63, 0xEB));
-    private static readonly SolidColorBrush BrushBadgeOkBg = new(Color.FromRgb(0x06, 0x4E, 0x3B));
-    private static readonly SolidColorBrush BrushBadgeOkBd = new(Color.FromRgb(0x10, 0xB9, 0x81));
-    private static readonly SolidColorBrush BrushBadgeMissBg = new(Color.FromRgb(0x37, 0x1F, 0x1F));
-    private static readonly SolidColorBrush BrushBadgeMissBd = new(Color.FromRgb(0xEF, 0x44, 0x44));
-    private static readonly SolidColorBrush BrushMuted = new(Color.FromRgb(0x94, 0xA3, 0xB8));
-    private static readonly SolidColorBrush BrushWarnBg = new(Color.FromRgb(0x45, 0x27, 0x08));
-    private static readonly SolidColorBrush BrushWarnBd = new(Color.FromRgb(0xF5, 0x9E, 0x0B));
-    private static readonly SolidColorBrush BrushWarnFg = new(Color.FromRgb(0xFD, 0xE6, 0x8A));
-    private static readonly SolidColorBrush BrushOkFg = new(Color.FromRgb(0x6E, 0xE7, 0xB7));
+    private bool _suppressFfbComboSync;
 
     private sealed class ConnectedDeviceOption
     {
         public int Index { get; init; }
         public PDI_DeviceInfo Info { get; init; }
-        public override string ToString() => $"[{Index}] {Info.ProductName}";
+        public override string ToString() =>
+            Info.HasFfb != 0
+                ? $"[{Index}] {Info.ProductName}  [FFB · {DescribeFfbAxes(Info.FfbAxisMask)}]"
+                : $"[{Index}] {Info.ProductName}";
     }
 
     private sealed class DeviceCardRefs
@@ -81,7 +74,18 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        SourceInitialized += (_, _) => ThemeService.ApplyWindowTitleBarTheme(this);
+        ThemeService.ThemeChanged += _ =>
+        {
+            RebuildAllDeviceHosts();
+            UpdateHeaderBadges();
+            RefreshPauseConflictBadge();
+        };
+
         DataContext = this;
+
+        WheelPresetsItemsControl.ItemsSource = HardwarePresetCatalog.WheelPresets.Where(p => p.Id != "wheel_keep").ToList();
+        HotasPresetsItemsControl.ItemsSource = HardwarePresetCatalog.HotasPresets.Where(p => p.Id != "hotas_keep").ToList();
 
         _vehicleTabs = new[]
         {
@@ -122,19 +126,322 @@ public partial class MainWindow : Window
         _suppressDirty = true;
         DirectInputBridge.PDI_Init();
         RefreshDevicesSnapshot();
+        UpdateHeaderBadges();
 
         _timer.Interval = TimeSpan.FromMilliseconds(16);
         _timer.Tick += PollTimer_Tick;
         _timer.Start();
 
-        // Wait for initial WPF binding/layout pass to finish before enabling dirty tracking
+        // Wait for initial WPF binding/layout pass to finish before enabling dirty tracking & checking First-Time Setup
         Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
             ClearDirty();
             _suppressDirty = false;
+            CheckAutoFirstTimeSetupOnStartup();
         }));
     }
 
+    private void CheckAutoFirstTimeSetupOnStartup()
+    {
+        string hwSig = BuildConnectedHardwareSignature();
+        if (!Settings.FirstRunCompleted)
+        {
+            OpenFirstTimeSetupDialog(
+                badge: "WELCOME",
+                title: "First-Time Setup?",
+                subtitle: "Choose your controller rig and optional starter presets, then jump into the Guided Setup or Universal FFB Wizard.",
+                defaultToDetected: true);
+        }
+        else if (!string.IsNullOrEmpty(hwSig) &&
+                 !string.Equals(hwSig, Settings.LastDeviceSignature, StringComparison.OrdinalIgnoreCase))
+        {
+            OpenFirstTimeSetupDialog(
+                badge: "HARDWARE CHANGED",
+                title: "New Controller Configuration Detected",
+                subtitle: "Your connected DirectInput controllers changed since your last session. Apply a starter preset or click Skip to keep your existing bindings.",
+                defaultToDetected: false);
+        }
+    }
+
+    private void OpenFirstTimeSetup_Click(object sender, RoutedEventArgs e)
+    {
+        OpenFirstTimeSetupDialog(
+            badge: "QUICK RIG SETUP",
+            title: "First-Time & Hardware Setup",
+            subtitle: "Select your controller rig layout and optional starter presets, then launch Guided Setup or test your wheel's Force Feedback.",
+            defaultToDetected: false);
+    }
+
+    private void OpenFirstTimeSetupDialog(string badge, string title, string subtitle, bool defaultToDetected)
+    {
+        var connected = GetConnectedDeviceTuples();
+        var dlg = new FirstTimeSetupWindow(badge, title, subtitle, connected, defaultToDetected)
+        {
+            Owner = this
+        };
+        bool? ok = dlg.ShowDialog();
+
+        // Persist first-run completion & current hardware signature so we don't nag again until devices change or reset
+        _suppressDirty = true;
+        try
+        {
+            Settings.FirstRunCompleted = true;
+            Settings.LastDeviceSignature = BuildConnectedHardwareSignature();
+            Settings.Save(_deploy.AppSettingsPath);
+        }
+        catch
+        {
+            // Ignore write errors in read-only dirs
+        }
+        finally
+        {
+            _suppressDirty = false;
+        }
+
+        if (ok != true || dlg.Outcome == FirstTimeSetupOutcome.Skipped)
+            return;
+
+        HardwarePresetCatalog.ApplyRigMode(Peripherals, dlg.SelectedRigMode);
+        bool appliedWheel = HardwarePresetCatalog.ApplyWheelPreset(Peripherals, dlg.SelectedWheelPresetId, connected);
+        bool appliedHotas = HardwarePresetCatalog.ApplyHotasPreset(Peripherals, dlg.SelectedHotasPresetId, connected);
+
+        if (appliedWheel)
+            AutoSelectDetectedFfbAxisIfConnected();
+
+        SyncWheelFfbDeviceToLegacyWheelIni();
+        UpdateDeviceSlotStatuses();
+        RebuildAllDeviceHosts();
+        UpdateHeaderBadges();
+        VehicleReference.RefreshBindings();
+        _previewDirty = true;
+        MarkDirty();
+
+        SetStatus($"Applied rig mode ({dlg.SelectedRigMode})" +
+                  $"{(appliedWheel ? $" + Wheel preset ({dlg.SelectedWheelPresetId})" : "")}" +
+                  $"{(appliedHotas ? $" + HOTAS preset ({dlg.SelectedHotasPresetId})" : "")}.");
+
+        if (dlg.Outcome == FirstTimeSetupOutcome.LaunchFfbWizard)
+        {
+            MainTabs.SelectedIndex = 0;
+            if (NavSetupRadio != null) NavSetupRadio.IsChecked = true;
+            SetupSubTabs.SelectedItem = FfbWizardSubTab;
+        }
+        else if (dlg.Outcome == FirstTimeSetupOutcome.LaunchGuidedSetup)
+        {
+            VehicleKind startKind = dlg.SelectedRigMode == RigSetupMode.HotasOnly ? VehicleKind.Plane : VehicleKind.Car;
+            NavigateToVehicleTab(startKind);
+            OpenGuidedWizard(Peripherals.GetVehicle(startKind));
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Starter Presets Sub-Tab Handlers
+    // ------------------------------------------------------------------------
+    private void QuickRigMode_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string tag) return;
+        var mode = tag switch
+        {
+            "WheelOnly" => RigSetupMode.WheelOnly,
+            "HotasOnly" => RigSetupMode.HotasOnly,
+            _ => RigSetupMode.WheelAndHotas
+        };
+        HardwarePresetCatalog.ApplyRigMode(Peripherals, mode);
+        MarkDirty();
+        SetStatus($"Applied rig category mode: {b.Content}.");
+    }
+
+    private void ApplyWheelPresetCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string presetId) return;
+        var connected = GetConnectedDeviceTuples();
+        if (HardwarePresetCatalog.ApplyWheelPreset(Peripherals, presetId, connected))
+        {
+            AutoSelectDetectedFfbAxisIfConnected();
+            SyncWheelFfbDeviceToLegacyWheelIni();
+            UpdateDeviceSlotStatuses();
+            RebuildAllDeviceHosts();
+            UpdateHeaderBadges();
+            VehicleReference.RefreshBindings();
+            _previewDirty = true;
+            MarkDirty();
+            var info = HardwarePresetCatalog.WheelPresets.FirstOrDefault(p => p.Id == presetId);
+            SetStatus($"Applied Steering Wheel preset: {info?.Title ?? presetId} -> Slot D1.");
+        }
+    }
+
+    private void ApplyHotasPresetCard_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button b || b.Tag is not string presetId) return;
+        var connected = GetConnectedDeviceTuples();
+        if (HardwarePresetCatalog.ApplyHotasPreset(Peripherals, presetId, connected))
+        {
+            UpdateDeviceSlotStatuses();
+            RebuildAllDeviceHosts();
+            UpdateHeaderBadges();
+            VehicleReference.RefreshBindings();
+            _previewDirty = true;
+            MarkDirty();
+            var info = HardwarePresetCatalog.HotasPresets.FirstOrDefault(p => p.Id == presetId);
+            SetStatus($"Applied Flight / HOTAS preset: {info?.Title ?? presetId} -> Slot D0.");
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Universal FFB Hardware Wizard Handlers
+    // ------------------------------------------------------------------------
+    private void FfbDeviceCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_suppressFfbComboSync) return;
+        if (FfbDeviceCombo.SelectedItem is not ConnectedDeviceOption opt) return;
+
+        Peripherals.FfbDeviceName = opt.Info.ProductName;
+        Peripherals.FfbDeviceGuid = opt.Info.GuidStr;
+        if (opt.Info.FfbAxisMask != 0)
+        {
+            string detectedAxis = FirstFfbAxisName(opt.Info.FfbAxisMask);
+            if (!string.IsNullOrEmpty(detectedAxis))
+                Peripherals.FfbAxis = detectedAxis;
+        }
+        UpdateFfbCapabilityStatus(opt);
+        SyncWheelFfbDeviceToLegacyWheelIni();
+    }
+
+    private void AutoDetectFfbHardware_Click(object sender, RoutedEventArgs e)
+    {
+        DirectInputBridge.PDI_Rescan();
+        RefreshDevicesSnapshot();
+
+        var ffbHit = _devices
+            .Select((d, idx) => (Idx: idx, d.Info))
+            .FirstOrDefault(x => x.Info.Connected != 0 && x.Info.HasFfb != 0);
+
+        if (!string.IsNullOrWhiteSpace(ffbHit.Info.ProductName))
+        {
+            Peripherals.FfbDeviceName = ffbHit.Info.ProductName;
+            Peripherals.FfbDeviceGuid = ffbHit.Info.GuidStr;
+            Peripherals.Devices[1].Name = SuggestSubstring(ffbHit.Info.ProductName);
+            Peripherals.Devices[1].Guid = ffbHit.Info.GuidStr;
+
+            string axis = FirstFfbAxisName(ffbHit.Info.FfbAxisMask);
+            if (!string.IsNullOrEmpty(axis))
+                Peripherals.FfbAxis = axis;
+
+            Wheel.FfbEnable = true;
+            SyncWheelFfbDeviceToLegacyWheelIni();
+            UpdateDeviceSlotStatuses();
+            RebuildAllDeviceHosts();
+            UpdateHeaderBadges();
+            MarkDirty();
+
+            string msg = $"Detected FFB wheel [{ffbHit.Info.ProductName}] on actuator axis {Peripherals.FfbAxis} and assigned to Slot D1.";
+            if (FfbPulseResultText != null) FfbPulseResultText.Text = msg;
+            SetStatus(msg);
+        }
+        else
+        {
+            string msg = "No DirectInput controller with hardware Force Feedback was reported by Windows. Check USB power & manufacturer driver.";
+            if (FfbPulseResultText != null) FfbPulseResultText.Text = msg;
+            SetStatus(msg);
+        }
+    }
+
+    private void AutoSelectDetectedFfbAxisIfConnected()
+    {
+        int d1Raw = ResolveDeviceSlotRawIndex(1);
+        if (d1Raw >= 0 && _devices[d1Raw].Info.HasFfb != 0)
+        {
+            var info = _devices[d1Raw].Info;
+            Peripherals.FfbDeviceName = info.ProductName;
+            Peripherals.FfbDeviceGuid = info.GuidStr;
+            string axis = FirstFfbAxisName(info.FfbAxisMask);
+            if (!string.IsNullOrEmpty(axis))
+                Peripherals.FfbAxis = axis;
+        }
+    }
+
+    private static string FirstFfbAxisName(int ffbAxisMask)
+    {
+        for (int a = 0; a < Math.Min(6, DirectInputBridge.GearsAxisNames.Length); a++)
+        {
+            if ((ffbAxisMask & (1 << a)) != 0)
+                return DirectInputBridge.GearsAxisNames[a];
+        }
+        return "lX";
+    }
+
+    private void SendTestFfbPulse_Click(object sender, RoutedEventArgs e)
+    {
+        if (FfbDeviceCombo.SelectedItem is not ConnectedDeviceOption opt)
+        {
+            if (FfbPulseResultText != null)
+                FfbPulseResultText.Text = "Connect a Force Feedback steering wheel first, then click Rescan.";
+            return;
+        }
+
+        int axisIdx = DirectInputBridge.AxisNameToIndex(Peripherals.FfbAxis);
+        if (axisIdx < 0 || axisIdx > 5) axisIdx = 0;
+
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        int rc = DirectInputBridge.PDI_TestFfbPulse(hwnd, opt.Index, axisIdx, Peripherals.FfbInvert ? 1 : 0);
+        if (rc != 0)
+        {
+            string msg = $"Sent Left -> Right test pulse to [{opt.Info.ProductName}] on axis {Peripherals.FfbAxis}{(Peripherals.FfbInvert ? " (Inverted)" : "")}.";
+            if (FfbPulseResultText != null) FfbPulseResultText.Text = msg;
+            SetStatus(msg);
+        }
+        else
+        {
+            string msg = $"Could not start FFB pulse on [{opt.Info.ProductName}]. Ensure the wheel has AC power and supports DirectInput Constant Force.";
+            if (FfbPulseResultText != null) FfbPulseResultText.Text = msg;
+            SetStatus(msg);
+        }
+    }
+
+    private void SyncWheelFfbDeviceToLegacyWheelIni()
+    {
+        Wheel.SteerAxis.SteerAngleMax = Peripherals.HardwareWheelLockDegrees;
+        Wheel.SteerAxis.SteerAngleCar = Peripherals.Vehicles[VehicleKind.Car].SteerLockDegrees;
+        Wheel.SteerAxis.SteerAngleBike = Peripherals.Vehicles[VehicleKind.Motorcycle].SteerLockDegrees;
+        Wheel.SteerAxis.SteerAngleBoat = Peripherals.Vehicles[VehicleKind.Boat].SteerLockDegrees;
+        Wheel.SteerAxis.FfbAxis = string.IsNullOrWhiteSpace(Peripherals.FfbAxis) ? "lX" : Peripherals.FfbAxis;
+
+        string guid = Peripherals.FfbDeviceGuid;
+        string name = Peripherals.FfbDeviceName;
+        if (string.IsNullOrWhiteSpace(guid))
+        {
+            int d1Raw = ResolveDeviceSlotRawIndex(1);
+            if (d1Raw >= 0)
+            {
+                guid = _devices[d1Raw].Info.GuidStr;
+                name = _devices[d1Raw].Info.ProductName;
+            }
+            else if (!string.IsNullOrWhiteSpace(Peripherals.Devices[1].Guid))
+            {
+                guid = Peripherals.Devices[1].Guid;
+                name = Peripherals.Devices[1].Name;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(guid))
+        {
+            if (Wheel.RegisteredDevices.Count == 0)
+            {
+                Wheel.RegisteredDevices.Add(new WheelDeviceEntry { Index = 0, Name = name, Guid = guid });
+            }
+            else
+            {
+                Wheel.RegisteredDevices[0].Index = 0;
+                Wheel.RegisteredDevices[0].Name = string.IsNullOrWhiteSpace(name) ? Wheel.RegisteredDevices[0].Name : name;
+                Wheel.RegisteredDevices[0].Guid = guid;
+            }
+            Wheel.SteerAxis.DeviceIndex = 0;
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Config Load / Save / Dirty Tracking
+    // ------------------------------------------------------------------------
     private void LoadAllConfigs()
     {
         _suppressDirty = true;
@@ -180,7 +487,8 @@ public partial class MainWindow : Window
 
         void OnWheelProp(object? s, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName is "IsLiveActive" or "LiveStateText" or "LiveRaw" or "LiveCalibrated" or "LiveProgress")
+            if (e.PropertyName is "IsLiveActive" or "LiveStateText" or "LiveRaw" or "LiveCalibrated" or "LiveProgress"
+                or nameof(AppSettings.FirstRunCompleted) or nameof(AppSettings.LastDeviceSignature))
                 return;
             _previewDirty = true;
             if (!_suppressDirty) MarkDirty();
@@ -215,12 +523,12 @@ public partial class MainWindow : Window
     {
         if (PauseConflictBadge == null || PauseConflictText == null) return;
         bool warn = Peripherals.PauseConflictCount > 0;
-        PauseConflictBadge.Background = warn ? BrushWarnBg : BrushBadgeOkBg;
-        PauseConflictBadge.BorderBrush = warn ? BrushWarnBd : BrushBadgeOkBd;
-        PauseConflictText.Foreground = warn ? BrushWarnFg : BrushOkFg;
+        PauseConflictBadge.Background = ThemeService.GetBrush(warn ? "TintYellowBg" : "TintGreenBg", Colors.Transparent);
+        PauseConflictBadge.BorderBrush = ThemeService.GetBrush(warn ? "AccentYellow" : "AccentGreen", Colors.Green);
+        PauseConflictText.Foreground = ThemeService.GetBrush(warn ? "TintYellowFg" : "AccentGreen", Colors.Green);
         PauseConflictText.Text = warn
-            ? $"âš  {Peripherals.PauseConflictCount} pause conflict{(Peripherals.PauseConflictCount == 1 ? "" : "s")}"
-            : "âœ“ No pause menu conflicts";
+            ? $"⚠ {Peripherals.PauseConflictCount} pause conflict{(Peripherals.PauseConflictCount == 1 ? "" : "s")}"
+            : "✓ No pause menu conflicts";
     }
 
     private void MarkDirty()
@@ -236,7 +544,6 @@ public partial class MainWindow : Window
     }
 
     private void RefreshManifest() => ManifestGrid.ItemsSource = _deploy.BuildManifest();
-
 
     private int FindAssignedSlotForRawDevice(int rawIdx)
     {
@@ -275,8 +582,10 @@ public partial class MainWindow : Window
     private static string SuggestSubstring(string full)
     {
         if (full.Contains("T.Flight", StringComparison.OrdinalIgnoreCase)) return "T.Flight";
+        if (full.Contains("Driving Force GT", StringComparison.OrdinalIgnoreCase)) return "Driving Force GT";
         if (full.Contains("G920", StringComparison.OrdinalIgnoreCase)) return "G920";
         if (full.Contains("G29", StringComparison.OrdinalIgnoreCase)) return "G29";
+        if (full.Contains("G923", StringComparison.OrdinalIgnoreCase)) return "G923";
         return full.Length <= 24 ? full : full[..24];
     }
 
@@ -304,6 +613,7 @@ public partial class MainWindow : Window
             int slot = FindOrAssignSlotForDevice(res.DeviceGuid, res.DeviceName);
             row.DeviceSlot = slot;
             row.AxisName = res.HotasAxisName;
+            UpdateHeaderBadges();
             SetStatus($"Bound {row.DisplayName} -> D{slot}:{res.HotasAxisName} ({res.DeviceName})");
         }, SetStatus);
     }
@@ -316,6 +626,7 @@ public partial class MainWindow : Window
             {
                 string tok = FormatCaptureAsFreeformToken(res);
                 row.ChordText = append ? PeripheralsConfig.AppendChordToken(row.ChordText, tok) : tok;
+                UpdateHeaderBadges();
                 SetStatus($"Bound {row.DisplayName} -> {row.ChordText}");
             }, SetStatus, allowPov: true);
         }
@@ -326,6 +637,7 @@ public partial class MainWindow : Window
             {
                 string tok = FormatCaptureAsFreeformToken(res);
                 row.ChordText = append ? PeripheralsConfig.AppendChordToken(row.ChordText, tok) : tok;
+                UpdateHeaderBadges();
                 SetStatus($"Bound {row.DisplayName} -> {row.ChordText}");
             }, SetStatus, allowPov: true);
         }
@@ -382,6 +694,7 @@ public partial class MainWindow : Window
         {
             _previewDirty = true;
             Peripherals.RecomputeConflicts();
+            UpdateHeaderBadges();
             _timer.Start();
         }
     }
@@ -402,16 +715,15 @@ public partial class MainWindow : Window
         HudPreviewCanvas.Children.Clear();
 
         double w = 248, h = 138;
-        // Horizon crosshair
         HudPreviewCanvas.Children.Add(new System.Windows.Shapes.Line
         {
             X1 = w * 0.5 - 6, Y1 = h * 0.5, X2 = w * 0.5 + 6, Y2 = h * 0.5,
-            Stroke = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)), StrokeThickness = 1
+            Stroke = new SolidColorBrush(Color.FromRgb(0x2C, 0x32, 0x3E)), StrokeThickness = 1
         });
         HudPreviewCanvas.Children.Add(new System.Windows.Shapes.Line
         {
             X1 = w * 0.5, Y1 = h * 0.5 - 6, X2 = w * 0.5, Y2 = h * 0.5 + 6,
-            Stroke = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)), StrokeThickness = 1
+            Stroke = new SolidColorBrush(Color.FromRgb(0x2C, 0x32, 0x3E)), StrokeThickness = 1
         });
 
         double sc = Math.Clamp(Peripherals.HudScale, 0.5f, 2.0f);
@@ -421,21 +733,21 @@ public partial class MainWindow : Window
 
         if (Peripherals.ShowFeatureNotifications)
         {
-            double tw = Math.Clamp(104 * sc, 56, 190);
+            double tw = Math.Clamp(108 * sc, 56, 195);
             double th = Math.Clamp(18 * sc, 12, 30);
             var toast = new Border
             {
                 Width = tw, Height = th,
-                Background = new SolidColorBrush(Color.FromRgb(0x0E, 0x16, 0x24)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24)),
+                Background = new SolidColorBrush(Color.FromRgb(0x15, 0x18, 0x1E)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0xFB, 0xBC, 0x05)),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3),
+                CornerRadius = new CornerRadius(4),
                 Child = new TextBlock
                 {
                     Text = $"HEADLIGHTS: HIGH ({Peripherals.FeatureNotifySeconds:0.0}s)",
                     FontSize = Math.Clamp(8 * sc, 6, 11),
                     FontWeight = FontWeights.Bold,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0xFD, 0xE6, 0x8A)),
+                    Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBC, 0x05)),
                     HorizontalAlignment = HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
                 }
@@ -450,23 +762,35 @@ public partial class MainWindow : Window
             var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
             sp.Children.Add(new TextBlock
             {
-                Text = $"HOLD EXIT ({Peripherals.ExitHoldSeconds:0.1}s) â€¢ Stay {Peripherals.ExitHudStaySeconds:0.1}s",
+                Text = $"HOLD EXIT ({Peripherals.ExitHoldSeconds:0.1}s) · Stay {Peripherals.ExitHudStaySeconds:0.1}s",
                 FontSize = Math.Clamp(7.5 * sc, 5.5, 11),
                 FontWeight = FontWeights.Bold,
                 Foreground = Brushes.White,
                 HorizontalAlignment = HorizontalAlignment.Center
             });
-            var barBg = new Border { Height = 5, Background = new SolidColorBrush(Color.FromRgb(0x33, 0x41, 0x55)), Margin = new Thickness(6, 3, 6, 0), CornerRadius = new CornerRadius(2) };
-            barBg.Child = new Border { Width = boxW * 0.58, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)), CornerRadius = new CornerRadius(2) };
+            var barBg = new Border
+            {
+                Height = 5,
+                Background = new SolidColorBrush(Color.FromRgb(0x2C, 0x32, 0x3E)),
+                Margin = new Thickness(6, 3, 6, 0),
+                CornerRadius = new CornerRadius(2),
+                Child = new Border
+                {
+                    Width = boxW * 0.58,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Background = new SolidColorBrush(Color.FromRgb(0x42, 0x85, 0xF4)),
+                    CornerRadius = new CornerRadius(2)
+                }
+            };
             sp.Children.Add(barBg);
 
             var exitBox = new Border
             {
                 Width = boxW, Height = boxH,
-                Background = new SolidColorBrush(Color.FromArgb(220, 14, 20, 32)),
-                BorderBrush = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8)),
+                Background = new SolidColorBrush(Color.FromArgb(230, 0x15, 0x18, 0x1E)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(0x42, 0x85, 0xF4)),
                 BorderThickness = new Thickness(1.2),
-                CornerRadius = new CornerRadius(4),
+                CornerRadius = new CornerRadius(5),
                 Child = sp
             };
             Canvas.SetLeft(exitBox, (w - boxW) * 0.5);
@@ -485,6 +809,7 @@ public partial class MainWindow : Window
         {
             string tok = FormatCaptureAsFreeformToken(res);
             row.ChordText = tok;
+            UpdateHeaderBadges();
             SetStatus($"Bound Pause {row.DisplayName} -> {tok}");
         }, SetStatus, allowPov: true);
     }
@@ -496,6 +821,7 @@ public partial class MainWindow : Window
         {
             string tok = FormatCaptureAsFreeformToken(res);
             row.ChordText = PeripheralsConfig.AppendChordToken(row.ChordText, tok);
+            UpdateHeaderBadges();
             SetStatus($"Bound Pause {row.DisplayName} -> {row.ChordText}");
         }, SetStatus, allowPov: true);
     }
@@ -507,6 +833,7 @@ public partial class MainWindow : Window
         {
             string tok = FormatCaptureAsFreeformToken(res);
             row.ChordText = tok;
+            UpdateHeaderBadges();
             SetStatus($"Bound Pause {row.DisplayName} -> {tok}");
         }, SetStatus, allowPov: true);
     }
@@ -551,37 +878,46 @@ public partial class MainWindow : Window
 
     private void ResetFreeformDefaults_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show("Reset all freeform axes, buttons, HUD timers, play mode, and device slots to default settings?",
+        if (MessageBox.Show("Reset all freeform axes, buttons, per-category Force Feedback, HUD timers, play mode, and device slots to default settings?",
                 "Reset to Defaults", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
+
         _suppressDirty = true;
         try
         {
             Peripherals.ResetToDefaults();
             Settings.PlayMode = AppSettings.PlayModeOptions[0];
-            Wheel.SteerAxis.SteerAngleMax = Peripherals.HardwareWheelLockDegrees;
+            SyncWheelFfbDeviceToLegacyWheelIni();
         }
         finally
         {
             _suppressDirty = false;
         }
         UpdateDeviceSlotStatuses();
+        RebuildAllDeviceHosts();
         UpdateHeaderBadges();
         UpdateHudPreviewCanvas();
         VehicleReference.RefreshBindings();
         _previewDirty = true;
         MarkDirty();
-        SetStatus("Reset all settings to defaults. Click Save All Configs or Package & Deploy to apply.");
+        SetStatus("Reset all settings to defaults.");
+
+        // Automatically open First-Time Setup popup after resetting settings!
+        OpenFirstTimeSetupDialog(
+            badge: "SETTINGS RESET",
+            title: "First-Time Setup?",
+            subtitle: "Settings were reset to defaults. Pick your rig layout and starter presets below, or click Skip to keep standard defaults.",
+            defaultToDetected: true);
     }
 
     private void TestHud_Click(object sender, RoutedEventArgs e)
     {
         int ok = DirectInputBridge.PDI_PublishTestHud(
             $"HOLD TO EXIT VEHICLE ({Peripherals.ExitHoldSeconds:0.1}s)",
-            $"Stay: {Peripherals.ExitHudStaySeconds:0.1}s â€¢ Scale: {Peripherals.HudScale:0.0}x",
+            $"Stay: {Peripherals.ExitHudStaySeconds:0.1}s · Scale: {Peripherals.HudScale:0.0}x",
             "HEADLIGHTS",
             "HIGH BEAMS (TEST)",
-            0xFBBF24u,
+            0xFBBC05u,
             0.68f,
             1,
             Peripherals.ExitHoldSeconds,
@@ -611,7 +947,12 @@ public partial class MainWindow : Window
     {
         try
         {
-            Wheel.SteerAxis.SteerAngleMax = Peripherals.HardwareWheelLockDegrees;
+            SyncWheelFfbDeviceToLegacyWheelIni();
+            Settings.FirstRunCompleted = true;
+            string sig = BuildConnectedHardwareSignature();
+            if (!string.IsNullOrEmpty(sig))
+                Settings.LastDeviceSignature = sig;
+
             Peripherals.Save(_deploy.PeripheralsIniPath);
             Wheel.Save();
             Settings.Save(_deploy.AppSettingsPath);
@@ -629,7 +970,15 @@ public partial class MainWindow : Window
     }
 
     private void SaveAll_Click(object sender, RoutedEventArgs e) => SaveAllConfigs();
-    private void RescanDevices_Click(object sender, RoutedEventArgs e) { DirectInputBridge.PDI_Rescan(); RefreshDevicesSnapshot(); SetStatus("Rescanned DirectInput devices."); }
+
+    private void RescanDevices_Click(object sender, RoutedEventArgs e)
+    {
+        DirectInputBridge.PDI_Rescan();
+        RefreshDevicesSnapshot();
+        UpdateHeaderBadges();
+        SetStatus("Rescanned DirectInput devices.");
+    }
+
     private void CancelCapture_Click(object sender, RoutedEventArgs e) => _capture.Cancel();
     private void ClearEvents_Click(object sender, RoutedEventArgs e) => EventsListBox.Items.Clear();
 
@@ -764,7 +1113,7 @@ public partial class MainWindow : Window
     }
 
     // ------------------------------------------------------------------------
-    // Page 10: Global FFB, CustomControls, Keyboard & ToKeyboard Helpers
+    // Page 10: Legacy MT CustomControls, Keyboard & ToKeyboard Helpers
     // ------------------------------------------------------------------------
     private int EnsureWheelDeviceRegistered(string guid, string name)
     {
@@ -773,23 +1122,6 @@ public partial class MainWindow : Window
         var next = new WheelDeviceEntry { Index = Wheel.RegisteredDevices.Count, Guid = guid, Name = name };
         Wheel.RegisteredDevices.Add(next);
         return next.Index;
-    }
-
-    private void FfbPreset_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button b || b.Tag is not string tag) return;
-        foreach (var vf in Wheel.VehicleFfbSettings)
-        {
-            vf.Enable = tag switch
-            {
-                "RoadWater" => vf.KeyPrefix is "Car" or "Motorcycle" or "Quad" or "Boat",
-                "CarsOnly" => vf.KeyPrefix == "Car",
-                "AllOn" => true,
-                "AllOff" => false,
-                _ => vf.Enable
-            };
-        }
-        SetStatus($"Applied Force Feedback preset: {b.Content}");
     }
 
     private void CustomCtrlAdd_Click(object sender, RoutedEventArgs e) =>
@@ -859,5 +1191,4 @@ public partial class MainWindow : Window
         if (sender is FrameworkElement fe && fe.DataContext is KeyboardKeyBinding kb)
             kb.KeyName = "UNKNOWN";
     }
-
 }
