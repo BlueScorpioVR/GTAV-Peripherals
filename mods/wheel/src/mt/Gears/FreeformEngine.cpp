@@ -32,6 +32,7 @@
 #include <inc/natives.h>
 #include <inc/types.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -1195,9 +1196,77 @@ void Tick() {
         }
         if (g_curKind == gp::VehicleKind::Boat) {
             if (ev.hasBowTrim && std::fabs(ev.bowTrim) > 0.01f) InjectControl(eControl::ControlVehicleMoveUpDown, ev.bowTrim);
+
+            // Boat / Jet Ski: inject pedal throttle directly here (do not rely solely on the
+            // legacy wheel path, which is skipped when PrevInput is not Wheel), plus optional
+            // HOTAS single-axis throttle lever.
+            float gas = ev.hasThrottle ? ev.throttle : 0.0f;
+            float brk = ev.hasBrake ? ev.brake : 0.0f;
             if (ev.hasFlightThrottle) {
-                if (ev.thrustUp > 0.01f) InjectControl(eControl::ControlVehicleAccelerate, ev.thrustUp);
-                if (ev.brakeDown > 0.01f) InjectControl(eControl::ControlVehicleBrake, ev.brakeDown);
+                gas = (std::max)(gas, ev.thrustUp);
+                brk = (std::max)(brk, ev.brakeDown);
+            }
+            gas = gp::Clamp(gas, 0.0f, 1.0f);
+            brk = gp::Clamp(brk, 0.0f, 1.0f);
+            if (gas > 0.01f) InjectControl(eControl::ControlVehicleAccelerate, gas);
+            if (brk > 0.01f) InjectControl(eControl::ControlVehicleBrake, brk);
+
+            // GTAVXR recomputes/overwrites throttle & brake while drive-by aiming from the driver
+            // seat (right grip aim with a hand gun); PAD accelerate injection alone is dropped.
+            // While armed/aiming on a Boat/Jet Ski, drive the vehicle directly so pedals keep
+            // accelerating. Shooting/aim controls above are untouched.
+            static ULONGLONG s_boatLastLogMs = 0;
+            static int s_boatLastLogKey = -1;
+            const Player pid = PLAYER::GET_PLAYER_INDEX();
+            const bool armed = WEAPON::IS_PED_ARMED(g_playerPed, 7) != FALSE;
+            const bool driveBy = PED::IS_PED_DOING_DRIVEBY(g_playerPed) != FALSE;
+            const bool freeAim = PLAYER::IS_PLAYER_FREE_AIMING(pid) != FALSE;
+            const bool aimCtrl = PAD::IS_CONTROL_PRESSED(0, eControl::ControlVehicleAim) != FALSE;
+            const bool atkCtrl = PAD::IS_CONTROL_PRESSED(0, eControl::ControlVehicleAttack) != FALSE;
+            const bool aimSignals = driveBy || freeAim || aimCtrl || atkCtrl;
+            const bool engineOn = VEHICLE::GET_IS_VEHICLE_ENGINE_RUNNING(veh) != FALSE;
+            const bool anchored = VEHICLE::IS_BOAT_ANCHORED(veh) != FALSE;
+            const float preThrP = VExt::GetThrottleP(veh);
+            const float preThr = VExt::GetThrottle(veh);
+            const bool padSuppressed = gas > 0.01f && preThrP < gas * 0.25f && preThr < gas * 0.25f;
+            const bool aimContext = aimSignals || (armed && padSuppressed);
+            float assistDv = 0.0f;
+            float vFwd = 0.0f;
+            if (gas > 0.01f && aimContext && engineOn && !anchored) {
+                Vector3 vel = ENTITY::GET_ENTITY_VELOCITY(veh);
+                Vector3 fwd = ENTITY::GET_ENTITY_FORWARD_VECTOR(veh);
+                const float fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
+                if (fl > 0.001f) {
+                    const float fx = fwd.x / fl;
+                    const float fy = fwd.y / fl;
+                    vFwd = vel.x * fx + vel.y * fy;
+                    constexpr float kAssistAccel = 4.0f;    // m/s^2 at full throttle
+                    constexpr float kAssistMaxSpeed = 24.0f; // m/s (about 54 mph) at full throttle
+                    const float target = gas * kAssistMaxSpeed;
+                    if (vFwd < target) {
+                        const float dt = gp::Clamp(MISC::GET_FRAME_TIME(), 0.001f, 0.05f);
+                        assistDv = (std::min)(gas * kAssistAccel * dt, target - vFwd);
+                        vel.x += fx * assistDv;
+                        vel.y += fy * assistDv;
+                        ENTITY::SET_ENTITY_VELOCITY(veh, vel);
+                    }
+                }
+            }
+            const ULONGLONG logNow = GetTickCount64();
+            const int logKey = (armed ? 1 : 0) | (driveBy ? 2 : 0) | (freeAim ? 4 : 0) |
+                               (aimCtrl ? 8 : 0) | (atkCtrl ? 16 : 0) | (assistDv > 0.0f ? 32 : 0) |
+                               (gas > 0.01f ? 64 : 0) | (engineOn ? 128 : 0) | (anchored ? 256 : 0) |
+                               (padSuppressed ? 512 : 0);
+            if ((gas > 0.01f || armed || aimSignals) && (logNow - s_boatLastLogMs >= 500 || logKey != s_boatLastLogKey)) {
+                s_boatLastLogMs = logNow;
+                s_boatLastLogKey = logKey;
+                logger.Write(INFO,
+                    "[Boat] armed=%d driveBy=%d freeAim=%d aimCtrl=%d atkCtrl=%d padSuppressed=%d gas=%.2f brk=%.2f injectedPadAccel=%.2f "
+                    "assistDv=%.4f preThrP=%.2f preThr=%.2f vFwd=%.2f speed=%.1f engine=%d anchor=%d prevIn=%d blockOther=%d",
+                    armed ? 1 : 0, driveBy ? 1 : 0, freeAim ? 1 : 0, aimCtrl ? 1 : 0, atkCtrl ? 1 : 0,
+                    padSuppressed ? 1 : 0, gas, brk, (gas > 0.01f) ? gas : 0.0f, assistDv, preThrP, preThr, vFwd,
+                    ENTITY::GET_ENTITY_SPEED(veh), engineOn ? 1 : 0, anchored ? 1 : 0,
+                    static_cast<int>(g_controls.PrevInput), g_curBlockOtherControllers ? 1 : 0);
             }
         }
     }
