@@ -19,6 +19,7 @@
 #include "../../../../peripherals_core/FreeformCore.h"
 
 #include "Input/CarControls.hpp"
+#include "Memory/MemoryPatcher.hpp"
 #include "Memory/VehicleExtensions.hpp"
 #include "ScriptSettings.hpp"
 #include "Util/Logger.hpp"
@@ -143,6 +144,7 @@ bool g_actJust[gp::A_Count] = {};
 bool g_actRel[gp::A_Count] = {};
 ULONGLONG g_actHoldStart[gp::A_Count] = {};
 bool g_hasControlVeh = false;
+bool g_boatThrottlePatchOwned = false;
 
 bool IsUtilityArmVehicle(Vehicle veh) {
     if (veh == 0 || !ENTITY::DOES_ENTITY_EXIST(veh)) return false;
@@ -454,6 +456,8 @@ void NotifyFeature(const char* title, const char* value, uint32_t accentRgb) {
     }
 }
 
+void SetBoatThrottleControlPatch(bool want);
+
 bool Init() {
     g_iniPath = FindIniPath();
     CheckReloadIni(true);
@@ -526,6 +530,7 @@ void Shutdown() {
     SetVirtualKeyHeld(g_tabKeyDown, VK_TAB, false);
     SetVirtualKeyHeld(g_counterKeyDown, 'E', false);
     SetVirtualKeyHeld(g_acceptKeyDown, VK_RETURN, false);
+    SetBoatThrottleControlPatch(false);
     g_runThread.store(false);
     if (g_pollThread.joinable()) g_pollThread.join();
     if (g_hudScaleform != 0) {
@@ -765,6 +770,27 @@ bool QueryWheelControlHeld(int wheelControlType, int delayMs, bool& outHeld) {
     return true;
 }
 
+void SetBoatThrottleControlPatch(bool want) {
+    if (want) {
+        if (!MemoryPatcher::ThrottleControlPatcher.Patched()) {
+            if (MemoryPatcher::ThrottleControlPatcher.Patch()) {
+                g_boatThrottlePatchOwned = true;
+                logger.Write(INFO, "[Boat] ThrottleControlPatcher applied (game throttleP overwrite disabled)");
+            }
+            else {
+                logger.Write(WARN, "[Boat] ThrottleControlPatcher apply FAILED");
+            }
+        }
+    }
+    else if (g_boatThrottlePatchOwned) {
+        if (MemoryPatcher::ThrottleControlPatcher.Patched()) {
+            MemoryPatcher::RestoreThrottleControl();
+        }
+        g_boatThrottlePatchOwned = false;
+        logger.Write(INFO, "[Boat] ThrottleControlPatcher restored");
+    }
+}
+
 void Tick() {
     if (!IsActive()) return;
 
@@ -892,6 +918,7 @@ void Tick() {
     }
 
     if (!cfg.enabled || !controlOn) {
+        SetBoatThrottleControlPatch(false);
         g_hoverHoldActive = false;
         g_hoverHoldVeh = 0;
         SetVirtualKeyHeld(g_fireKeyDown, VK_SPACE, false);
@@ -899,6 +926,10 @@ void Tick() {
         SetVirtualKeyHeld(g_counterKeyDown, 'E', false);
         PublishAndRenderHud(cfg, now, exitState != 0, exitState, exitProg, exitTitle, exitSub);
         return;
+    }
+
+    if (g_curKind != gp::VehicleKind::Boat) {
+        SetBoatThrottleControlPatch(false);
     }
 
     // 4. Inject Freeform Non-MT / Auxiliary Axes (first isolate vehicle driving from VR controller grip/trigger!)
@@ -1211,10 +1242,12 @@ void Tick() {
             if (gas > 0.01f) InjectControl(eControl::ControlVehicleAccelerate, gas);
             if (brk > 0.01f) InjectControl(eControl::ControlVehicleBrake, brk);
 
-            // GTAVXR recomputes/overwrites throttle & brake while drive-by aiming from the driver
-            // seat (right grip aim with a hand gun); PAD accelerate injection alone is dropped.
-            // While armed/aiming on a Boat/Jet Ski, drive the vehicle directly so pedals keep
-            // accelerating. Shooting/aim controls above are untouched.
+            // GTAVXR overwrites ControlVehicleAccelerate/Brake while drive-by aiming from the driver
+            // seat (right grip aim with a hand gun), so the engine receives no throttle. While that
+            // aim context is active on a Boat/Jet Ski: temporarily NOP the game's throttleP write
+            // (existing MemoryPatcher used by Manual Transmission wheel pedals) and write the
+            // throttle/throttleP fields directly every tick. Falls back to a small velocity assist
+            // only while the engine is NOT actually being driven, so the two never stack.
             static ULONGLONG s_boatLastLogMs = 0;
             static int s_boatLastLogKey = -1;
             const Player pid = PLAYER::GET_PLAYER_INDEX();
@@ -1228,11 +1261,26 @@ void Tick() {
             const bool anchored = VEHICLE::IS_BOAT_ANCHORED(veh) != FALSE;
             const float preThrP = VExt::GetThrottleP(veh);
             const float preThr = VExt::GetThrottle(veh);
+            const float rpmBefore = VExt::GetCurrentRPM(veh);
             const bool padSuppressed = gas > 0.01f && preThrP < gas * 0.25f && preThr < gas * 0.25f;
             const bool aimContext = aimSignals || (armed && padSuppressed);
+            const bool driveWanted = gas > 0.01f && aimContext && engineOn && !anchored;
+
+            SetBoatThrottleControlPatch(driveWanted);
+            float postThrP = preThrP;
+            float postThr = preThr;
+            if (driveWanted) {
+                VExt::SetThrottleP(veh, gas);
+                VExt::SetThrottle(veh, gas);
+                postThrP = VExt::GetThrottleP(veh);
+                postThr = VExt::GetThrottle(veh);
+            }
+
+            const bool engineDriven = driveWanted &&
+                (preThrP >= gas * 0.25f || preThr >= gas * 0.25f || rpmBefore > 0.35f);
             float assistDv = 0.0f;
             float vFwd = 0.0f;
-            if (gas > 0.01f && aimContext && engineOn && !anchored) {
+            if (driveWanted && !engineDriven) {
                 Vector3 vel = ENTITY::GET_ENTITY_VELOCITY(veh);
                 Vector3 fwd = ENTITY::GET_ENTITY_FORWARD_VECTOR(veh);
                 const float fl = std::sqrt(fwd.x * fwd.x + fwd.y * fwd.y);
@@ -1256,15 +1304,19 @@ void Tick() {
             const int logKey = (armed ? 1 : 0) | (driveBy ? 2 : 0) | (freeAim ? 4 : 0) |
                                (aimCtrl ? 8 : 0) | (atkCtrl ? 16 : 0) | (assistDv > 0.0f ? 32 : 0) |
                                (gas > 0.01f ? 64 : 0) | (engineOn ? 128 : 0) | (anchored ? 256 : 0) |
-                               (padSuppressed ? 512 : 0);
+                               (padSuppressed ? 512 : 0) | (engineDriven ? 1024 : 0) |
+                               (g_boatThrottlePatchOwned ? 2048 : 0);
             if ((gas > 0.01f || armed || aimSignals) && (logNow - s_boatLastLogMs >= 500 || logKey != s_boatLastLogKey)) {
                 s_boatLastLogMs = logNow;
                 s_boatLastLogKey = logKey;
                 logger.Write(INFO,
-                    "[Boat] armed=%d driveBy=%d freeAim=%d aimCtrl=%d atkCtrl=%d padSuppressed=%d gas=%.2f brk=%.2f injectedPadAccel=%.2f "
-                    "assistDv=%.4f preThrP=%.2f preThr=%.2f vFwd=%.2f speed=%.1f engine=%d anchor=%d prevIn=%d blockOther=%d",
+                    "[Boat] armed=%d driveBy=%d freeAim=%d aimCtrl=%d atkCtrl=%d padSuppressed=%d patchOwned=%d "
+                    "gas=%.2f brk=%.2f injectedPadAccel=%.2f preThrP=%.2f preThr=%.2f postThrP=%.2f postThr=%.2f rpm=%.2f "
+                    "engineDriven=%d assistDv=%.4f vFwd=%.2f speed=%.1f engine=%d anchor=%d prevIn=%d blockOther=%d",
                     armed ? 1 : 0, driveBy ? 1 : 0, freeAim ? 1 : 0, aimCtrl ? 1 : 0, atkCtrl ? 1 : 0,
-                    padSuppressed ? 1 : 0, gas, brk, (gas > 0.01f) ? gas : 0.0f, assistDv, preThrP, preThr, vFwd,
+                    padSuppressed ? 1 : 0, g_boatThrottlePatchOwned ? 1 : 0,
+                    gas, brk, (gas > 0.01f) ? gas : 0.0f, preThrP, preThr, postThrP, postThr, rpmBefore,
+                    engineDriven ? 1 : 0, assistDv, vFwd,
                     ENTITY::GET_ENTITY_SPEED(veh), engineOn ? 1 : 0, anchored ? 1 : 0,
                     static_cast<int>(g_controls.PrevInput), g_curBlockOtherControllers ? 1 : 0);
             }
