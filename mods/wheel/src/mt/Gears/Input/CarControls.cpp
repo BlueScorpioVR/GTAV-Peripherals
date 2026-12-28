@@ -679,10 +679,10 @@ bool CarControls::WheelAvailable() {
         }
     }
 
-    // Fallback: if DirectInput currently sees any game controller device,
-    // treat wheel input as available to avoid false "disconnected" state
-    // when configured GUIDs changed across reconnects.
-    if (!mWheelInput.GetDevices().empty()) {
+    // Fallback: if DirectInput currently sees any game controller device (or FreeformEngine
+    // has a live controller), treat wheel input as available to avoid false "disconnected" state
+    // when configured GUIDs changed across reconnects or exclusive DI acquire was unavailable.
+    if (!mWheelInput.GetDevices().empty() || FreeformEngine::HasConnectedWheel()) {
         return true;
     }
 

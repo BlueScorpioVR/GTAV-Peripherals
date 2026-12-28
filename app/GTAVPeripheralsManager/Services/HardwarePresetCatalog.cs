@@ -177,10 +177,12 @@ public static class HardwarePresetCatalog
         if (string.IsNullOrWhiteSpace(presetId) || presetId == "wheel_keep")
             return false;
 
-        // Match connected hardware name/GUID if plugged in; otherwise set clean substring match
+        // Match connected hardware name/GUID if plugged in; store a portable substring (e.g. "G920")
+        // so matching succeeds whether Logitech G HUB virtual HID or raw Windows USB HID is active.
         var preset = WheelPresets.FirstOrDefault(p => p.Id == presetId);
         string fallbackName = preset?.MatchKeywords.FirstOrDefault() ?? "Wheel";
-        string resolvedName = fallbackName;
+        string rawHitName = fallbackName;
+        string portableName = fallbackName;
         string resolvedGuid = "";
 
         if (connectedDevices != null && preset != null)
@@ -189,17 +191,20 @@ public static class HardwarePresetCatalog
                 preset.MatchKeywords.Any(k => d.Name.Contains(k, StringComparison.OrdinalIgnoreCase)));
             if (!string.IsNullOrWhiteSpace(hit.Name))
             {
-                resolvedName = hit.Name;
+                rawHitName = hit.Name;
+                string? matchedKw = preset.MatchKeywords.FirstOrDefault(k =>
+                    hit.Name.Contains(k, StringComparison.OrdinalIgnoreCase));
+                portableName = !string.IsNullOrWhiteSpace(matchedKw) ? matchedKw : hit.Name;
                 resolvedGuid = hit.Guid;
             }
         }
 
-        cfg.Devices[1].Name = resolvedName;
+        cfg.Devices[1].Name = portableName;
         cfg.Devices[1].Guid = resolvedGuid;
         cfg.HardwareWheelLockDegrees = 900.0f;
         cfg.FfbAxis = "lX";
         cfg.FfbInvert = false;
-        cfg.FfbDeviceName = resolvedName;
+        cfg.FfbDeviceName = portableName;
         cfg.FfbDeviceGuid = resolvedGuid;
 
         static void SetAx(VehicleProfileModel vp, string key, int dev, string ax, int mn, int mx, string state = "Always")
@@ -247,7 +252,7 @@ public static class HardwarePresetCatalog
         {
             case "g920":
             {
-                int brakeMax = resolvedName.Contains("G920", StringComparison.OrdinalIgnoreCase) ? 49672 : 0;
+                int brakeMax = rawHitName.Contains("G920", StringComparison.OrdinalIgnoreCase) ? 49672 : 0;
                 foreach (var vk in roadKinds)
                 {
                     var vp = cfg.Vehicles[vk];
@@ -490,7 +495,7 @@ public static class HardwarePresetCatalog
 
         var preset = HotasPresets.FirstOrDefault(p => p.Id == presetId);
         string fallbackName = preset?.MatchKeywords.FirstOrDefault() ?? "T.Flight";
-        string resolvedName = fallbackName;
+        string portableName = fallbackName;
         string resolvedGuid = "";
 
         if (connectedDevices != null && preset != null)
@@ -499,12 +504,14 @@ public static class HardwarePresetCatalog
                 preset.MatchKeywords.Any(k => d.Name.Contains(k, StringComparison.OrdinalIgnoreCase)));
             if (!string.IsNullOrWhiteSpace(hit.Name))
             {
-                resolvedName = hit.Name;
+                string? matchedKw = preset.MatchKeywords.FirstOrDefault(k =>
+                    hit.Name.Contains(k, StringComparison.OrdinalIgnoreCase));
+                portableName = !string.IsNullOrWhiteSpace(matchedKw) ? matchedKw : hit.Name;
                 resolvedGuid = hit.Guid;
             }
         }
 
-        cfg.Devices[0].Name = resolvedName;
+        cfg.Devices[0].Name = portableName;
         cfg.Devices[0].Guid = resolvedGuid;
 
         static void SetFlightAx(VehicleProfileModel vp, string key, int dev, string ax, bool inv, float dz, float cv, string st)

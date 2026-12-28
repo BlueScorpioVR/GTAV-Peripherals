@@ -1383,6 +1383,8 @@ struct ManagedDIDev {
     DIDEVICEINSTANCEA inst{};
     bool connected = false;
     bool valid = false;
+    bool isDriving = false;
+    bool hasFfb = false;
     DIJOYSTATE2 state{};
     DWORD numButtons = 0;
     DWORD numPovs = 0;
@@ -1391,6 +1393,7 @@ struct ManagedDIDev {
 
 inline BOOL CALLBACK FreeformEnumObjCb(LPCDIDEVICEOBJECTINSTANCEA obj, LPVOID ctx) {
     auto* m = static_cast<ManagedDIDev*>(ctx);
+    if ((obj->dwType & DIDFT_FFACTUATOR) != 0) m->hasFfb = true;
     if (obj->guidType == GUID_XAxis) m->hasAxis[static_cast<int>(Axis::X)] = true;
     else if (obj->guidType == GUID_YAxis) m->hasAxis[static_cast<int>(Axis::Y)] = true;
     else if (obj->guidType == GUID_ZAxis) m->hasAxis[static_cast<int>(Axis::Z)] = true;
@@ -1478,7 +1481,9 @@ public:
                         if (SUCCEEDED(m.dev->GetCapabilities(&caps))) {
                             m.numButtons = caps.dwButtons;
                             m.numPovs = caps.dwPOVs;
+                            m.hasFfb = (caps.dwFlags & DIDC_FORCEFEEDBACK) != 0;
                         }
+                        m.isDriving = (GET_DIDEVICE_TYPE(inst.dwDevType) == DI8DEVTYPE_DRIVING);
                         m.dev->EnumObjects(FreeformEnumObjCb, &m, DIDFT_AXIS);
                         m.dev->Acquire();
                         m.connected = true;
@@ -1543,6 +1548,36 @@ public:
                 outSnaps[s].valid = rawDevs_[match].valid;
                 outSnaps[s].state = rawDevs_[match].state;
                 if (outRawIndices) outRawIndices[s] = match;
+            }
+        }
+
+        // Wheel-only / USB-rename fallback: determine which slot Car Steering is bound to (normally D1,
+        // or D0 if user custom-bound their wheel to D0). If that wheel slot is still unmatched,
+        // automatically map the first unused connected FFB or Driving DirectInput wheel to it.
+        int wheelSlot = 1;
+        const auto& carSteer = cfg.vehicles[static_cast<int>(VehicleKind::Car)].axes[AS_Steer];
+        if (!carSteer.empty() && carSteer[0].devSlot >= 0 && carSteer[0].devSlot < kMaxDevices) {
+            wheelSlot = carSteer[0].devSlot;
+        }
+        if (!outSnaps[wheelSlot].valid) {
+            int fallback = -1;
+            for (size_t i = 0; i < rawDevs_.size(); ++i) {
+                if (used[i] || !rawDevs_[i].connected) continue;
+                if (rawDevs_[i].hasFfb || rawDevs_[i].isDriving ||
+                    ContainsCI(rawDevs_[i].inst.tszProductName, "Wheel") ||
+                    ContainsCI(rawDevs_[i].inst.tszProductName, "G920") ||
+                    ContainsCI(rawDevs_[i].inst.tszProductName, "G29") ||
+                    ContainsCI(rawDevs_[i].inst.tszProductName, "G923") ||
+                    ContainsCI(rawDevs_[i].inst.tszProductName, "Driving Force")) {
+                    fallback = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (fallback >= 0) {
+                used[fallback] = true;
+                outSnaps[wheelSlot].valid = rawDevs_[fallback].valid;
+                outSnaps[wheelSlot].state = rawDevs_[fallback].state;
+                if (outRawIndices) outRawIndices[wheelSlot] = fallback;
             }
         }
     }

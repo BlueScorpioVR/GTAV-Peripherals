@@ -22,8 +22,11 @@ struct FreeformFfbProfile {
 bool Init();
 void Shutdown();
 
-// True once GTAV_Peripherals.ini has been loaded and the freeform engine owns peripheral input.
+// True once GTAV_Peripherals.ini has been loaded (or built-in wheel defaults activated).
 bool IsActive();
+
+// True if FreeformEngine currently has any connected/valid DirectInput controller.
+bool HasConnectedWheel();
 
 // Runs once per ScriptHookV tick right after g_controls.UpdateValues(...)
 void Tick();

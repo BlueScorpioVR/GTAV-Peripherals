@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     private bool _isDirty;
     private bool _suppressDirty;
     private bool _suppressFfbComboSync;
+    private bool _hadExistingIniOnLoad;
 
     private sealed class ConnectedDeviceOption
     {
@@ -147,10 +148,12 @@ public partial class MainWindow : Window
         if (!Settings.FirstRunCompleted)
         {
             OpenFirstTimeSetupDialog(
-                badge: "WELCOME",
+                badge: _hadExistingIniOnLoad ? "UPGRADE CHECK" : "WELCOME",
                 title: "First-Time Setup?",
-                subtitle: "Choose your controller rig and optional starter presets, then jump into the Guided Setup or Universal FFB Wizard.",
-                defaultToDetected: true);
+                subtitle: _hadExistingIniOnLoad
+                    ? "Existing configuration found. Choose Keep Current to preserve your bindings, or select a rig layout and starter preset."
+                    : "Choose your controller rig and optional starter presets, then jump into the Guided Setup or Universal FFB Wizard.",
+                defaultToDetected: !_hadExistingIniOnLoad);
         }
         else if (!string.IsNullOrEmpty(hwSig) &&
                  !string.Equals(hwSig, Settings.LastDeviceSignature, StringComparison.OrdinalIgnoreCase))
@@ -202,8 +205,10 @@ public partial class MainWindow : Window
             return;
 
         HardwarePresetCatalog.ApplyRigMode(Peripherals, dlg.SelectedRigMode);
-        bool appliedWheel = HardwarePresetCatalog.ApplyWheelPreset(Peripherals, dlg.SelectedWheelPresetId, connected);
-        bool appliedHotas = HardwarePresetCatalog.ApplyHotasPreset(Peripherals, dlg.SelectedHotasPresetId, connected);
+        bool appliedWheel = dlg.SelectedRigMode != RigSetupMode.HotasOnly &&
+                            HardwarePresetCatalog.ApplyWheelPreset(Peripherals, dlg.SelectedWheelPresetId, connected);
+        bool appliedHotas = dlg.SelectedRigMode != RigSetupMode.WheelOnly &&
+                            HardwarePresetCatalog.ApplyHotasPreset(Peripherals, dlg.SelectedHotasPresetId, connected);
 
         if (appliedWheel)
             AutoSelectDetectedFfbAxisIfConnected();
@@ -214,7 +219,7 @@ public partial class MainWindow : Window
         UpdateHeaderBadges();
         VehicleReference.RefreshBindings();
         _previewDirty = true;
-        MarkDirty();
+        SaveAllConfigs();
 
         SetStatus($"Applied rig mode ({dlg.SelectedRigMode})" +
                   $"{(appliedWheel ? $" + Wheel preset ({dlg.SelectedWheelPresetId})" : "")}" +
@@ -352,7 +357,7 @@ public partial class MainWindow : Window
         if (d1Raw >= 0 && _devices[d1Raw].Info.HasFfb != 0)
         {
             var info = _devices[d1Raw].Info;
-            Peripherals.FfbDeviceName = info.ProductName;
+            Peripherals.FfbDeviceName = SuggestSubstring(info.ProductName);
             Peripherals.FfbDeviceGuid = info.GuidStr;
             string axis = FirstFfbAxisName(info.FfbAxisMask);
             if (!string.IsNullOrEmpty(axis))
@@ -447,6 +452,7 @@ public partial class MainWindow : Window
         _suppressDirty = true;
         try
         {
+            _hadExistingIniOnLoad = File.Exists(_deploy.PeripheralsIniPath);
             Settings = AppSettings.Load(_deploy.AppSettingsPath);
             Peripherals = PeripheralsConfig.LoadOrDefault(_deploy.PeripheralsIniPath);
             Peripherals.VrMode = !Settings.PlayMode.Contains("Flat", StringComparison.OrdinalIgnoreCase);

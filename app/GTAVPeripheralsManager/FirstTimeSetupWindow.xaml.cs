@@ -48,10 +48,11 @@ public partial class FirstTimeSetupWindow : Window
 
         if (defaultToDetectedPresets)
         {
-            WheelPresetCombo.SelectedItem = detectedWheel ?? HardwarePresetCatalog.WheelPresets[1]; // G920 default if none detected on fresh reset
-            HotasPresetCombo.SelectedItem = detectedHotas ?? HardwarePresetCatalog.HotasPresets[1]; // T.Flight default if none detected on fresh reset
+            bool nonePluggedIn = connectedDevices.Count == 0;
+            WheelPresetCombo.SelectedItem = detectedWheel ?? (nonePluggedIn ? HardwarePresetCatalog.WheelPresets[1] : HardwarePresetCatalog.WheelPresets[0]);
+            HotasPresetCombo.SelectedItem = detectedHotas ?? (nonePluggedIn ? HardwarePresetCatalog.HotasPresets[1] : HardwarePresetCatalog.HotasPresets[0]);
 
-            if (detectedWheel != null && detectedHotas == null)
+            if ((detectedWheel != null || connectedDevices.Any(d => d.HasFfb)) && detectedHotas == null)
                 RigWheelOnlyRadio.IsChecked = true;
             else if (detectedHotas != null && detectedWheel == null && !connectedDevices.Any(d => d.HasFfb))
                 RigHotasOnlyRadio.IsChecked = true;
@@ -133,8 +134,12 @@ public partial class FirstTimeSetupWindow : Window
             ? RigSetupMode.WheelOnly
             : (RigHotasOnlyRadio.IsChecked == true ? RigSetupMode.HotasOnly : RigSetupMode.WheelAndHotas);
 
-        WheelPresetRow.Opacity = SelectedRigMode == RigSetupMode.HotasOnly ? 0.5 : 1.0;
-        HotasPresetRow.Opacity = SelectedRigMode == RigSetupMode.WheelOnly ? 0.5 : 1.0;
+        bool wheelActive = SelectedRigMode != RigSetupMode.HotasOnly;
+        bool hotasActive = SelectedRigMode != RigSetupMode.WheelOnly;
+        WheelPresetRow.Opacity = wheelActive ? 1.0 : 0.45;
+        HotasPresetRow.Opacity = hotasActive ? 1.0 : 0.45;
+        WheelPresetCombo.IsEnabled = wheelActive;
+        HotasPresetCombo.IsEnabled = hotasActive;
 
         if (WheelPresetCombo.SelectedItem is HardwarePresetInfo wp)
         {

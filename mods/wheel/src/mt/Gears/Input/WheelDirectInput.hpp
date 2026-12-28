@@ -123,6 +123,9 @@ private:
     int povDirectionToIndex(int povDirection);
 
     struct FFBEffects {
+        DWORD AxisOffset[1] = { DIJOFS_X };
+        LONG Direction[1] = { 0 };
+
         DIEFFECT ConstantForceEffect{};
         DICONSTANTFORCE ConstantForceParams{};
         LPDIRECTINPUTEFFECT ConstantForceEffectInterface = nullptr;

@@ -2,6 +2,16 @@
 
 All notable changes to **GTAV Peripherals** are documented in this file.
 
+## [1.0.2] - 2026-12-27
+
+### Fixed
+- **Logitech G920 & Single-Wheel (No-HOTAS) Stability & Detection Fix**:
+  - Fixed a dangling stack-pointer bug (`DIEFFECT.rgdwAxes` / `rglDirection` in `WheelDirectInput`) triggered in `v1.0.1` when the universal FFB auto-resolver initialized `CreateEffect` / `SetParameters` on wheels whose USB instance GUID differed from the legacy `GUID0`.
+  - Fixed DirectInput device enumeration so a single device failing `DISCL_EXCLUSIVE | DISCL_BACKGROUND` falls back gracefully to GTA V's `grcWindow` (`DISCL_EXCLUSIVE | DISCL_FOREGROUND`) or `DISCL_NONEXCLUSIVE | DISCL_BACKGROUND` instead of aborting wheel enumeration.
+  - Updated `CarControls::WheelAvailable()` to recognize live `FreeformEngine` wheels and updated startup initialization order so `FreeformEngine::Init()` runs before `initWheel()`.
+  - Added automatic wheel-slot fallback in `FreeformCore.h` so single-wheel setups automatically map any connected DirectInput FFB or Driving wheel (`DIDC_FORCEFEEDBACK` / `DI8DEVTYPE_DRIVING`) to the active steering slot even if USB GUIDs or Logitech G HUB device strings change.
+  - Hardened `FirstTimeSetupWindow` and `HardwarePresetCatalog` for **Wheel-Only (no HOTAS)** setups: disabled HOTAS preset application in `Wheel Only` mode, preserved existing bindings on upgrades, stored portable device substrings (`G920` instead of G HUB-specific 50-char names), and bundled a clean default `GTAV_Peripherals.ini` in both `GTAV_Peripherals_Setup.exe` and `GTAV_Peripherals_v1.0.2.zip`.
+
 ## [1.0.1] - 2026-12-13
 
 ### Added

@@ -3458,8 +3458,8 @@ void ScriptInit() {
 
     setupCompatibility();
 
-    initWheel();
     FreeformEngine::Init();
+    initWheel();
 
     g_focused = SysUtil::IsWindowFocused();
 

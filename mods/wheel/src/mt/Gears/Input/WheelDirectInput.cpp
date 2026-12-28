@@ -33,8 +33,11 @@ WheelDirectInput::WheelDirectInput() = default;
 WheelDirectInput::~WheelDirectInput() = default;
 
 void WheelDirectInput::StopAllEffects() {
+    ffbEffectInfo.Direction[0] = 0;
     if (ffbEffectInfo.ConstantForceEffectInterface) {
         ffbEffectInfo.ConstantForceParams.lMagnitude = 0;
+        ffbEffectInfo.ConstantForceEffect.rgdwAxes = ffbEffectInfo.AxisOffset;
+        ffbEffectInfo.ConstantForceEffect.rglDirection = ffbEffectInfo.Direction;
         ffbEffectInfo.ConstantForceEffectInterface->SetParameters(
             &ffbEffectInfo.ConstantForceEffect,
             DIEP_TYPESPECIFICPARAMS);
@@ -43,6 +46,8 @@ void WheelDirectInput::StopAllEffects() {
     if (ffbEffectInfo.DamperEffectInterface) {
         ffbEffectInfo.DamperParams.lPositiveCoefficient = 0;
         ffbEffectInfo.DamperParams.lNegativeCoefficient = 0;
+        ffbEffectInfo.DamperEffect.rgdwAxes = ffbEffectInfo.AxisOffset;
+        ffbEffectInfo.DamperEffect.rglDirection = ffbEffectInfo.Direction;
         ffbEffectInfo.DamperEffectInterface->SetParameters(
             &ffbEffectInfo.DamperEffect,
             DIEP_TYPESPECIFICPARAMS);
@@ -50,6 +55,8 @@ void WheelDirectInput::StopAllEffects() {
     }
     if (ffbEffectInfo.CollisionEffectInterface) {
         ffbEffectInfo.CollisionParams.dwMagnitude = 0;
+        ffbEffectInfo.CollisionEffect.rgdwAxes = ffbEffectInfo.AxisOffset;
+        ffbEffectInfo.CollisionEffect.rglDirection = ffbEffectInfo.Direction;
         ffbEffectInfo.CollisionEffectInterface->SetParameters(
             &ffbEffectInfo.CollisionEffect,
             DIEP_TYPESPECIFICPARAMS);
@@ -637,16 +644,16 @@ int filterException(int code, PEXCEPTION_POINTERS ex) {
 }
 
 void WheelDirectInput::createConstantForceEffect(GUID device, DIAxis axis, DWORD rawAxis) {
-    DWORD rgdwAxes[1] = { rawAxis };
-    LONG rglDirection[1] = { 0 };
+    ffbEffectInfo.AxisOffset[0] = rawAxis;
+    ffbEffectInfo.Direction[0] = 0;
 
     ffbEffectInfo.ConstantForceParams.lMagnitude = 0;
 
     auto& diEffect = ffbEffectInfo.ConstantForceEffect;
     ZeroMemory(&diEffect, sizeof(diEffect));
     diEffect.dwSize = sizeof(DIEFFECT);
-    diEffect.rgdwAxes = rgdwAxes;
-    diEffect.rglDirection = rglDirection;
+    diEffect.rgdwAxes = ffbEffectInfo.AxisOffset;
+    diEffect.rglDirection = ffbEffectInfo.Direction;
     diEffect.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
     diEffect.dwDuration = INFINITE;
     diEffect.dwSamplePeriod = 0;
@@ -662,8 +669,8 @@ void WheelDirectInput::createConstantForceEffect(GUID device, DIAxis axis, DWORD
 }
 
 void WheelDirectInput::createDamperEffect(GUID device, DIAxis axis, DWORD rawAxis) {
-    DWORD rgdwAxes[1] = { rawAxis };
-    LONG rglDirection[1] = { 0 };
+    ffbEffectInfo.AxisOffset[0] = rawAxis;
+    ffbEffectInfo.Direction[0] = 0;
 
     auto& damperParams = ffbEffectInfo.DamperParams;
     damperParams.lDeadBand = 0;
@@ -684,16 +691,16 @@ void WheelDirectInput::createDamperEffect(GUID device, DIAxis axis, DWORD rawAxi
     diEffect.dwTriggerRepeatInterval = 0;
 
     diEffect.cAxes = 1;
-    diEffect.rgdwAxes = rgdwAxes;
-    diEffect.rglDirection = rglDirection;
+    diEffect.rgdwAxes = ffbEffectInfo.AxisOffset;
+    diEffect.rglDirection = ffbEffectInfo.Direction;
     diEffect.lpEnvelope = nullptr;
     diEffect.cbTypeSpecificParams = sizeof(DICONDITION);
     diEffect.lpvTypeSpecificParams = &ffbEffectInfo.DamperParams;
 }
 
 void WheelDirectInput::createCollisionEffect(GUID device, DIAxis axis, DWORD rawAxis) {
-    DWORD rgdwAxes[1] = { rawAxis };
-    LONG rglDirection[1] = { 0 };
+    ffbEffectInfo.AxisOffset[0] = rawAxis;
+    ffbEffectInfo.Direction[0] = 0;
 
     auto& collisionParams = ffbEffectInfo.CollisionParams;
     collisionParams.dwMagnitude = 0;
@@ -704,8 +711,8 @@ void WheelDirectInput::createCollisionEffect(GUID device, DIAxis axis, DWORD raw
     auto& diEffect = ffbEffectInfo.CollisionEffect;
     ZeroMemory(&diEffect, sizeof(diEffect));
     diEffect.dwSize = sizeof(DIEFFECT);
-    diEffect.rgdwAxes = rgdwAxes;
-    diEffect.rglDirection = rglDirection;
+    diEffect.rgdwAxes = ffbEffectInfo.AxisOffset;
+    diEffect.rglDirection = ffbEffectInfo.Direction;
     diEffect.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
     diEffect.dwSamplePeriod = 0;
     diEffect.dwGain = DI_FFNOMINALMAX;
@@ -840,6 +847,8 @@ bool WheelDirectInput::createEffects(GUID device, DIAxis ffAxis) {
 }
 
 void WheelDirectInput::SetConstantForce(GUID device, DIAxis ffAxis, int force) {
+    if (ffAxis >= UNKNOWN_AXIS)
+        ffAxis = ffbAxis;
     if (ffAxis >= UNKNOWN_AXIS ||
         !ffbEffectInfo.ConstantForceEffectInterface)
         return;
@@ -853,32 +862,37 @@ void WheelDirectInput::SetConstantForce(GUID device, DIAxis ffAxis, int force) {
         force = mLut[abs(force)] * sgn(force);
     }
 
-    LONG rglDirection[1] = { 0 };
-
+    ffbEffectInfo.Direction[0] = 0;
     ffbEffectInfo.ConstantForceParams.lMagnitude = force;
 
     auto& effect = ffbEffectInfo.ConstantForceEffect;
     effect.dwSize = sizeof(DIEFFECT);
     effect.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
     effect.cAxes = 1;
-    effect.rglDirection = rglDirection;
+    effect.rgdwAxes = ffbEffectInfo.AxisOffset;
+    effect.rglDirection = ffbEffectInfo.Direction;
     effect.lpEnvelope = nullptr;
-    effect.cbTypeSpecificParams = effect.cAxes * sizeof(DICONSTANTFORCE);
+    effect.cbTypeSpecificParams = sizeof(DICONSTANTFORCE);
     effect.lpvTypeSpecificParams = &ffbEffectInfo.ConstantForceParams;
     effect.dwStartDelay = 0;
 
-    ffbEffectInfo.ConstantForceEffectInterface->SetParameters(
-        &ffbEffectInfo.ConstantForceEffect,
-        DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+    __try {
+        ffbEffectInfo.ConstantForceEffectInterface->SetParameters(
+            &ffbEffectInfo.ConstantForceEffect,
+            DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 void WheelDirectInput::SetDamper(GUID device, DIAxis ffAxis, int force) {
+    if (ffAxis >= UNKNOWN_AXIS)
+        ffAxis = ffbAxis;
     if (ffAxis >= UNKNOWN_AXIS ||
         !ffbEffectInfo.DamperEffectInterface)
         return;
 
-    LONG rglDirection[1] = { 0 };
-
+    ffbEffectInfo.Direction[0] = 0;
     ffbEffectInfo.DamperParams.lPositiveCoefficient = force;
     ffbEffectInfo.DamperParams.lNegativeCoefficient = force;
 
@@ -886,39 +900,50 @@ void WheelDirectInput::SetDamper(GUID device, DIAxis ffAxis, int force) {
     effect.dwSize = sizeof(DIEFFECT);
     effect.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
     effect.cAxes = 1;
-    effect.rglDirection = rglDirection;
+    effect.rgdwAxes = ffbEffectInfo.AxisOffset;
+    effect.rglDirection = ffbEffectInfo.Direction;
     effect.lpEnvelope = nullptr;
     effect.cbTypeSpecificParams = sizeof(DICONDITION);
     effect.lpvTypeSpecificParams = &ffbEffectInfo.DamperParams;
     effect.dwStartDelay = 0;
 
-    ffbEffectInfo.DamperEffectInterface->SetParameters(
-        &ffbEffectInfo.DamperEffect,
-        DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+    __try {
+        ffbEffectInfo.DamperEffectInterface->SetParameters(
+            &ffbEffectInfo.DamperEffect,
+            DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 void WheelDirectInput::SetCollision(GUID device, DIAxis ffAxis, int force) {
+    if (ffAxis >= UNKNOWN_AXIS)
+        ffAxis = ffbAxis;
     if (ffAxis >= UNKNOWN_AXIS ||
         !ffbEffectInfo.CollisionEffectInterface)
         return;
 
-    LONG rglDirection[1] = { 0 };
-
+    ffbEffectInfo.Direction[0] = 0;
     ffbEffectInfo.CollisionParams.dwMagnitude = force;
 
     auto& effect = ffbEffectInfo.CollisionEffect;
     effect.dwSize = sizeof(DIEFFECT);
     effect.dwFlags = DIEFF_CARTESIAN | DIEFF_OBJECTOFFSETS;
     effect.cAxes = 1;
-    effect.rglDirection = rglDirection;
+    effect.rgdwAxes = ffbEffectInfo.AxisOffset;
+    effect.rglDirection = ffbEffectInfo.Direction;
     effect.lpEnvelope = nullptr;
-    effect.cbTypeSpecificParams = effect.cAxes * sizeof(DIPERIODIC);
+    effect.cbTypeSpecificParams = sizeof(DIPERIODIC);
     effect.lpvTypeSpecificParams = &ffbEffectInfo.CollisionParams;
     effect.dwStartDelay = 0;
 
-    ffbEffectInfo.CollisionEffectInterface->SetParameters(
-        &ffbEffectInfo.CollisionEffect,
-        DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+    __try {
+        ffbEffectInfo.CollisionEffectInterface->SetParameters(
+            &ffbEffectInfo.CollisionEffect,
+            DIEP_DIRECTION | DIEP_TYPESPECIFICPARAMS | DIEP_START);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
 }
 
 WheelDirectInput::DIAxis WheelDirectInput::StringToAxis(std::string &axisString) {
@@ -1051,17 +1076,29 @@ bool WheelDirectInput::enumerateDevices() {
             if (FAILED(hr)) {
                 logger.Write(ERROR, "[Wheel] Failed to set data format for device with GUID %s",
                     GUID2String(instanceNew.first).c_str());
-                return false;
+                SAFE_RELEASE(instanceNew.second.Device);
+                continue;
             }
 
-            if (FAILED(hr = instanceNew.second.Device->SetCooperativeLevel(g_windowHandle,
-                                                                            DISCL_EXCLUSIVE |
-                                                                            DISCL_BACKGROUND))) {
-                logger.Write(ERROR, "[Wheel] SetCooperativeLevel FFB device error");
-                logger.Write(ERROR, "[Wheel]     HRESULT = %s", GetDIError(hr).c_str());
-                logger.Write(ERROR, "[Wheel]     ERRCODE = %X", hr);
-                logger.Write(ERROR, "[Wheel]     HWND =    %X", g_windowHandle);
-                return false;
+            hr = instanceNew.second.Device->SetCooperativeLevel(g_windowHandle, DISCL_EXCLUSIVE | DISCL_BACKGROUND);
+            if (FAILED(hr)) {
+                HWND gtaWnd = FindWindowA("grcWindow", nullptr);
+                if (gtaWnd && IsWindow(gtaWnd)) {
+                    logger.Write(WARN, "[Wheel] SetCooperativeLevel(EXCLUSIVE|BACKGROUND) failed (0x%X), retrying EXCLUSIVE|FOREGROUND on grcWindow=%p",
+                        hr, gtaWnd);
+                    hr = instanceNew.second.Device->SetCooperativeLevel(gtaWnd, DISCL_EXCLUSIVE | DISCL_FOREGROUND);
+                }
+            }
+            if (FAILED(hr)) {
+                logger.Write(WARN, "[Wheel] Exclusive SetCooperativeLevel failed (0x%X), falling back to NONEXCLUSIVE|BACKGROUND",
+                    hr);
+                hr = instanceNew.second.Device->SetCooperativeLevel(g_windowHandle, DISCL_NONEXCLUSIVE | DISCL_BACKGROUND);
+            }
+            if (FAILED(hr)) {
+                logger.Write(ERROR, "[Wheel] SetCooperativeLevel failed for device %s (HRESULT=%s, ERRCODE=0x%X, HWND=%p); skipping device",
+                    GUID2String(instanceNew.first).c_str(), GetDIError(hr).c_str(), hr, g_windowHandle);
+                SAFE_RELEASE(instanceNew.second.Device);
+                continue;
             }
 
             mDirectInputDeviceInstances.emplace(instanceNew);
@@ -1129,6 +1166,8 @@ struct WheelData {
 
 void WheelDirectInput::PlayLedsDInput(GUID guid, float currentRPM, float rpmFirstLedTurnsOn, float rpmRedLine) {
     auto e = GetDeviceInfo(guid);
+    if (!e && ffbDevice != GUID_NULL)
+        e = GetDeviceInfo(ffbDevice);
 
     if (!e)
         return;

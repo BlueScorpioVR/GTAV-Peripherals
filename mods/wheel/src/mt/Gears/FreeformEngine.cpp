@@ -457,9 +457,65 @@ bool Init() {
     g_iniPath = FindIniPath();
     CheckReloadIni(true);
     EnsureHudIpcOpen();
-    if (!g_iniPath.empty() && !g_runThread.exchange(true)) {
+
+    // If GTAV_Peripherals.ini was missing (e.g. manual install), still activate with safe
+    // universal steering-wheel defaults on D1 so a plugged-in G920 / wheel works out of the box.
+    if (!g_active.load()) {
+        std::lock_guard<std::mutex> lk(g_cfgMtx);
+        g_cfg = gp::PeripheralsConfig{};
+        g_cfg.devices[1].name = "G920";
+        auto bindAx = [](gp::VehicleProfileCfg& vp, int slot, int dev, gp::Axis ax, int mn, int mx) {
+            gp::AxisBinding b{};
+            b.slotKey = gp::AxisSlotKey(slot);
+            b.devSlot = dev;
+            b.axis = ax;
+            b.minRaw = mn;
+            b.maxRaw = mx;
+            b.stateMode = gp::AxisStateMode::Always;
+            vp.axes[slot].push_back(b);
+        };
+        auto bindBtn = [](gp::VehicleProfileCfg& vp, int actId, const char* expr) {
+            vp.buttons[actId] = gp::ParseChordList(expr);
+        };
+        for (int k : { static_cast<int>(gp::VehicleKind::Car),
+                       static_cast<int>(gp::VehicleKind::Motorcycle),
+                       static_cast<int>(gp::VehicleKind::Bicycle),
+                       static_cast<int>(gp::VehicleKind::FlyingHybrid),
+                       static_cast<int>(gp::VehicleKind::Boat),
+                       static_cast<int>(gp::VehicleKind::Submarine) }) {
+            auto& vp = g_cfg.vehicles[k];
+            vp.ffb = gp::DefaultVehicleFfb(static_cast<gp::VehicleKind>(k));
+            vp.steerLockDeg = gp::DefaultSteerLockDeg(static_cast<gp::VehicleKind>(k));
+            vp.driveMode = gp::DefaultDriveMode(static_cast<gp::VehicleKind>(k));
+            bindAx(vp, gp::AS_Steer, 1, gp::Axis::X, 0, 65535);
+            bindAx(vp, gp::AS_Throttle, 1, gp::Axis::Y, 65535, 0);
+            bindAx(vp, gp::AS_Brake, 1, gp::Axis::RZ, 65535, 49672);
+            bindAx(vp, gp::AS_Handbrake, 1, gp::Axis::Slider0, 65535, 0);
+            bindBtn(vp, gp::A_Horn, "D1:1");
+            bindBtn(vp, gp::A_Fire, "D1:2");
+            bindBtn(vp, gp::A_RocketBoost, "D1:3");
+            bindBtn(vp, gp::A_ExitVehicle, "D1:4");
+            bindBtn(vp, gp::A_ShiftUp, "D1:5");
+            bindBtn(vp, gp::A_ShiftDown, "D1:6");
+            bindBtn(vp, gp::A_PauseMenu, "D1:7");
+            bindBtn(vp, gp::A_VRRecenter, "D1:8");
+            bindBtn(vp, gp::A_IndRight, "D1:9");
+            bindBtn(vp, gp::A_IndLeft, "D1:10");
+            bindBtn(vp, gp::A_CycleCamera, "D1:11");
+            if (k == static_cast<int>(gp::VehicleKind::Motorcycle) ||
+                k == static_cast<int>(gp::VehicleKind::Bicycle)) {
+                bindBtn(vp, gp::A_FrontBrake, "D1:6");
+                bindBtn(vp, gp::A_RearBrake, "D1:5");
+            }
+        }
+        g_active.store(true);
+        logger.Write(WARN, "[Freeform] GTAV_Peripherals.ini not found; activated built-in wheel defaults on D1");
+    }
+
+    if (!g_runThread.exchange(true)) {
         g_pollThread = std::thread(PollThreadProc);
-        logger.Write(INFO, "[Freeform] Unified GTAV_Peripherals.asi active (%s)", g_iniPath.c_str());
+        if (!g_iniPath.empty())
+            logger.Write(INFO, "[Freeform] Unified GTAV_Peripherals.asi active (%s)", g_iniPath.c_str());
     }
     return g_active.load();
 }
@@ -483,6 +539,15 @@ void Shutdown() {
 }
 
 bool IsActive() { return g_active.load(); }
+
+bool HasConnectedWheel() {
+    if (!IsActive()) return false;
+    std::lock_guard<std::mutex> lk(g_snapMtx);
+    for (int i = 0; i < gp::kMaxDevices; ++i) {
+        if (g_snaps[i].valid) return true;
+    }
+    return false;
+}
 
 bool ShouldSkipLegacyWheelInput() {
     if (!IsActive()) return false;

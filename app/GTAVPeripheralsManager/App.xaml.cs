@@ -27,6 +27,15 @@ public partial class App : Application
             return;
         }
 
+        if (e.Args.Length >= 2 && e.Args[0].Equals("--write-default-ini", StringComparison.OrdinalIgnoreCase))
+        {
+            var cfg = new PeripheralsConfig();
+            cfg.ResetToDefaults();
+            cfg.Save(e.Args[1]);
+            Shutdown(0);
+            return;
+        }
+
         var win = new MainWindow();
         MainWindow = win;
         win.Show();
@@ -84,9 +93,36 @@ public partial class App : Application
                     return 1;
                 }
 
+                // Verify G920-only (NO HOTAS) WheelOnly rig + portable "G920" name matching
+                var g920Cfg = new PeripheralsConfig();
+                g920Cfg.ResetToDefaults();
+                var mockG920Only = new List<(string Name, string Guid, bool HasFfb)>
+                {
+                    ("Logitech G HUB G920 Driving Force Racing Wheel USB", "{11111111-2222-3333-4444-555555555555}", true)
+                };
+                HardwarePresetCatalog.ApplyRigMode(g920Cfg, RigSetupMode.WheelOnly);
+                if (!HardwarePresetCatalog.ApplyWheelPreset(g920Cfg, "g920", mockG920Only) ||
+                    !string.Equals(g920Cfg.Devices[1].Name, "G920", StringComparison.Ordinal) ||
+                    g920Cfg.Vehicles[VehicleKind.Plane].Enabled ||
+                    !g920Cfg.Vehicles[VehicleKind.Car].Enabled ||
+                    g920Cfg.Vehicles[VehicleKind.Car].GetAxis("Brake")?.MaxRaw != 49672)
+                {
+                    Console.Error.WriteLine("FAIL: G920-only (no HOTAS) preset validation failed");
+                    return 1;
+                }
+
+                bool hasEmbeddedDefaultIni = typeof(App).Assembly
+                    .GetManifestResourceNames()
+                    .Any(n => n.EndsWith("defaults/GTAV_Peripherals.ini", StringComparison.OrdinalIgnoreCase));
+                if (!hasEmbeddedDefaultIni)
+                {
+                    Console.Error.WriteLine("FAIL: EmbeddedPayload/defaults/GTAV_Peripherals.ini missing from assembly");
+                    return 1;
+                }
+
                 reloaded.Save(tempIni);
                 DirectInputBridge.PDI_EvalVehicleProfile(tempIni, (int)VehicleKind.Car, 0, 0, out var carEv);
-                Console.WriteLine($"GTAV_Peripherals.ini v1.0.1 round-trip + DFGT preset + PDI_EvalVehicleProfile OK (valid={carEv.Valid})");
+                Console.WriteLine($"GTAV_Peripherals.ini v1.0.2 round-trip + G920-only + DFGT + Embedded INI OK (valid={carEv.Valid})");
             }
             finally
             {
