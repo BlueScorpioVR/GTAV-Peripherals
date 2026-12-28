@@ -37,6 +37,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -432,6 +433,261 @@ int WheelControlToAction(int wheelControlType) {
     }
 }
 
+
+// ============================================================================
+// Boat/Jet Ski diagnostics + background throttle writer
+//   * Hardware write breakpoint (DR0/DR1 + VEH) on vehicle throttleP and
+//     throttle addresses for the first few drive-by entries, logging distinct
+//     writer RIPs (module+offset), surrounding bytes and GPRs.
+//   * Background writer thread continuously writes gas to throttle/throttleP
+//     while armed/aiming, so a post-Tick game writer is overwritten ASAP.
+// ============================================================================
+struct BoatWriteCap {
+    DWORD tid = 0;
+    ULONGLONG rip = 0;
+    int fields = 0; // bit0 = throttleP (DR0), bit1 = throttle (DR1)
+    unsigned char before[32]{};
+    unsigned char after[16]{};
+    ULONGLONG rax = 0, rcx = 0, rdx = 0, rbx = 0, rsi = 0, rdi = 0, r8 = 0, r9 = 0, r10 = 0, r11 = 0;
+};
+constexpr int kBoatMaxCaps = 16;
+BoatWriteCap g_boatCaps[kBoatMaxCaps];
+std::atomic<int> g_boatCapCount{ 0 };
+std::atomic<ULONG_PTR> g_boatSelfBase{ 0 };
+std::atomic<ULONG_PTR> g_boatSelfSize{ 0 };
+std::atomic<bool> g_boatBpActive{ false };
+bool g_boatBpInEntry = false;
+PVOID g_boatVehHandle = nullptr;
+ULONGLONG g_boatBpArmMs = 0;
+int g_boatBpWindowsDone = 0;
+ULONGLONG g_boatBpDr0 = 0, g_boatBpDr1 = 0;
+
+LONG CALLBACK BoatWriteBpVeh(PEXCEPTION_POINTERS ep) {
+    if (!ep || !ep->ExceptionRecord || !ep->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
+    if (ep->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP) return EXCEPTION_CONTINUE_SEARCH;
+    if (!g_boatBpActive.load(std::memory_order_acquire)) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT* ctx = ep->ContextRecord;
+    const DWORD dr6 = static_cast<DWORD>(ctx->Dr6 & 0xF);
+    if ((dr6 & 0x3) == 0) return EXCEPTION_CONTINUE_SEARCH;
+    const ULONGLONG rip = static_cast<ULONGLONG>(ctx->Rip);
+    const int fields = ((dr6 & 1) ? 1 : 0) | ((dr6 & 2) ? 2 : 0);
+    ctx->Dr6 = 0;
+    ctx->EFlags |= 0x10000; // Resume flag
+    const ULONGLONG selfBase = g_boatSelfBase.load(std::memory_order_relaxed);
+    const ULONGLONG selfSize = g_boatSelfSize.load(std::memory_order_relaxed);
+    if (selfBase && rip >= selfBase && rip < selfBase + selfSize) {
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    const int n = g_boatCapCount.load(std::memory_order_acquire);
+    bool dup = false;
+    for (int i = 0; i < n; ++i) {
+        if (g_boatCaps[i].rip == rip && g_boatCaps[i].fields == fields) { dup = true; break; }
+    }
+    if (!dup && n < kBoatMaxCaps) {
+        BoatWriteCap& c = g_boatCaps[n];
+        c.tid = GetCurrentThreadId();
+        c.rip = rip;
+        c.fields = fields;
+        c.rax = ctx->Rax; c.rcx = ctx->Rcx; c.rdx = ctx->Rdx; c.rbx = ctx->Rbx;
+        c.rsi = ctx->Rsi; c.rdi = ctx->Rdi; c.r8 = ctx->R8; c.r9 = ctx->R9;
+        c.r10 = ctx->R10; c.r11 = ctx->R11;
+        __try {
+            std::memcpy(c.before, reinterpret_cast<const void*>(rip - 32), 32);
+            std::memcpy(c.after, reinterpret_cast<const void*>(rip), 16);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER) {
+            std::memset(c.before, 0, sizeof(c.before));
+            std::memset(c.after, 0, sizeof(c.after));
+        }
+        g_boatCapCount.store(n + 1, std::memory_order_release);
+    }
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+void BoatDiagInitSelfRange() {
+    if (g_boatSelfBase.load() != 0) return;
+    HMODULE hm = nullptr;
+    const auto fnAddr = reinterpret_cast<LPCSTR>(reinterpret_cast<uintptr_t>(&BoatWriteBpVeh));
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           fnAddr, &hm) && hm) {
+        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(hm);
+        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(reinterpret_cast<BYTE*>(hm) + dos->e_lfanew);
+        g_boatSelfBase.store(reinterpret_cast<ULONG_PTR>(hm));
+        g_boatSelfSize.store(nt->OptionalHeader.SizeOfImage);
+    }
+}
+
+void BoatDiagSetDr(ULONGLONG dr0, ULONGLONG dr1, ULONGLONG dr7) {
+    HANDLE hThread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, GetCurrentThreadId());
+    if (!hThread) return;
+    HANDLE done = CreateEventA(nullptr, TRUE, FALSE, nullptr);
+    if (!done) { CloseHandle(hThread); return; }
+    std::thread setter([hThread, dr0, dr1, dr7, done]() {
+        SuspendThread(hThread);
+        CONTEXT ctx{};
+        ctx.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+        if (GetThreadContext(hThread, &ctx)) {
+            ctx.Dr0 = dr0; ctx.Dr1 = dr1; ctx.Dr2 = 0; ctx.Dr3 = 0;
+            ctx.Dr6 = 0; ctx.Dr7 = dr7;
+            SetThreadContext(hThread, &ctx);
+        }
+        ResumeThread(hThread);
+        SetEvent(done);
+    });
+    WaitForSingleObject(done, 1000);
+    setter.join();
+    CloseHandle(done);
+    CloseHandle(hThread);
+}
+
+void BoatDiagLogAndClear() {
+    const int n = g_boatCapCount.load(std::memory_order_acquire);
+    logger.Write(INFO, "[BoatBP] disarmed; captured %d distinct writer(s)", n);
+    for (int i = 0; i < n; ++i) {
+        const BoatWriteCap& c = g_boatCaps[i];
+        char modName[128] = "?";
+        ULONG_PTR modBase = 0;
+        HMODULE hm = nullptr;
+        const auto addr = reinterpret_cast<LPCSTR>(static_cast<uintptr_t>(c.rip));
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               addr, &hm) && hm) {
+            modBase = reinterpret_cast<ULONG_PTR>(hm);
+            char full[MAX_PATH] = {};
+            if (GetModuleFileNameA(hm, full, MAX_PATH)) {
+                const char* base = std::strrchr(full, '\\');
+                std::snprintf(modName, sizeof(modName), "%s", base ? base + 1 : full);
+            }
+        }
+        char bytes[32 * 3 + 16 * 3 + 4] = {};
+        int pos = 0;
+        for (int b = 0; b < 32 && pos < static_cast<int>(sizeof(bytes)) - 4; ++b)
+            pos += std::snprintf(bytes + pos, sizeof(bytes) - pos, "%02X", c.before[b]);
+        pos += std::snprintf(bytes + pos, sizeof(bytes) - pos, "|");
+        for (int b = 0; b < 16 && pos < static_cast<int>(sizeof(bytes)) - 4; ++b)
+            pos += std::snprintf(bytes + pos, sizeof(bytes) - pos, "%02X", c.after[b]);
+        const char* fields = (c.fields == 3) ? "throttleP+throttle" : ((c.fields & 1) ? "throttleP" : "throttle");
+        logger.Write(INFO,
+            "[BoatBP] writer#%d fields=%s rip=0x%016llX %s+0x%llX tid=%lu bytes[-32..+16]=%s "
+            "rax=0x%llX rcx=0x%llX rdx=0x%llX rbx=0x%llX rsi=0x%llX rdi=0x%llX r8=0x%llX r9=0x%llX r10=0x%llX r11=0x%llX",
+            i + 1, fields,
+            static_cast<unsigned long long>(c.rip), modName,
+            static_cast<unsigned long long>(modBase ? (c.rip - modBase) : 0),
+            static_cast<unsigned long>(c.tid), bytes,
+            static_cast<unsigned long long>(c.rax), static_cast<unsigned long long>(c.rcx),
+            static_cast<unsigned long long>(c.rdx), static_cast<unsigned long long>(c.rbx),
+            static_cast<unsigned long long>(c.rsi), static_cast<unsigned long long>(c.rdi),
+            static_cast<unsigned long long>(c.r8), static_cast<unsigned long long>(c.r9),
+            static_cast<unsigned long long>(c.r10), static_cast<unsigned long long>(c.r11));
+    }
+    g_boatCapCount.store(0, std::memory_order_release);
+}
+
+void BoatDiagUpdate(bool wantArm, float* thrPPtr, float* thrPtr) {
+    const bool active = g_boatBpActive.load(std::memory_order_acquire);
+    if (!wantArm) g_boatBpInEntry = false;
+    if (wantArm && !g_boatBpInEntry) {
+        g_boatBpInEntry = true;
+        if (!active && g_boatBpWindowsDone < 3 && thrPPtr && thrPtr) {
+            BoatDiagInitSelfRange();
+            if (!g_boatVehHandle) {
+                g_boatVehHandle = AddVectoredExceptionHandler(1, BoatWriteBpVeh);
+            }
+            if (g_boatVehHandle) {
+                g_boatCapCount.store(0, std::memory_order_release);
+                constexpr ULONGLONG kDr7Write4Both =
+                    (1ULL << 0) | (1ULL << 2) | (1ULL << 16) | (3ULL << 18) | (1ULL << 20) | (3ULL << 22);
+                g_boatBpDr0 = reinterpret_cast<ULONGLONG>(thrPPtr);
+                g_boatBpDr1 = reinterpret_cast<ULONGLONG>(thrPtr);
+                BoatDiagSetDr(g_boatBpDr0, g_boatBpDr1, kDr7Write4Both);
+                g_boatBpArmMs = GetTickCount64();
+                g_boatBpActive.store(true, std::memory_order_release);
+                ++g_boatBpWindowsDone;
+                logger.Write(INFO, "[BoatBP] armed window#%d DR0(throttleP)=0x%016llX DR1(throttle)=0x%016llX",
+                    g_boatBpWindowsDone,
+                    static_cast<unsigned long long>(g_boatBpDr0),
+                    static_cast<unsigned long long>(g_boatBpDr1));
+            }
+        }
+    }
+    if (g_boatBpActive.load(std::memory_order_acquire)) {
+        const ULONGLONG elapsed = GetTickCount64() - g_boatBpArmMs;
+        const int caps = g_boatCapCount.load(std::memory_order_acquire);
+        if (!wantArm || elapsed >= 800 || caps >= kBoatMaxCaps) {
+            BoatDiagSetDr(0, 0, 0);
+            g_boatBpActive.store(false, std::memory_order_release);
+            g_boatBpDr0 = g_boatBpDr1 = 0;
+            BoatDiagLogAndClear();
+        }
+    }
+}
+
+void BoatDiagShutdown() {
+    if (g_boatBpActive.exchange(false, std::memory_order_acq_rel)) {
+        BoatDiagSetDr(0, 0, 0);
+        g_boatBpDr0 = g_boatBpDr1 = 0;
+        BoatDiagLogAndClear();
+    }
+    if (g_boatVehHandle) {
+        RemoveVectoredExceptionHandler(g_boatVehHandle);
+        g_boatVehHandle = nullptr;
+    }
+    g_boatBpInEntry = false;
+}
+
+// Background writer: continuously writes gas to throttle/throttleP while active.
+std::atomic<bool> g_boatBgRun{ false };
+std::atomic<bool> g_boatBgActive{ false };
+std::atomic<float*> g_boatBgThrPPtr{ nullptr };
+std::atomic<float*> g_boatBgThrPtr{ nullptr };
+std::atomic<float> g_boatBgGas{ 0.0f };
+std::atomic<unsigned long long> g_boatBgWrites{ 0 };
+std::thread g_boatBgThread;
+
+void BoatBgWriterProc() {
+    while (g_boatBgRun.load(std::memory_order_relaxed)) {
+        if (g_boatBgActive.load(std::memory_order_acquire)) {
+            const float gas = g_boatBgGas.load(std::memory_order_relaxed);
+            float* p = g_boatBgThrPPtr.load(std::memory_order_relaxed);
+            float* t = g_boatBgThrPtr.load(std::memory_order_relaxed);
+            if (p && t) {
+                for (int i = 0; i < 32; ++i) {
+                    *p = gas;
+                    *t = gas;
+                }
+                g_boatBgWrites.fetch_add(32, std::memory_order_relaxed);
+            }
+            Sleep(0);
+        }
+        else {
+            Sleep(4);
+        }
+    }
+}
+
+void BoatBgStart() {
+    if (!g_boatBgRun.exchange(true, std::memory_order_acq_rel)) {
+        g_boatBgThread = std::thread(BoatBgWriterProc);
+    }
+}
+
+void BoatBgStop() {
+    g_boatBgActive.store(false, std::memory_order_release);
+    if (g_boatBgRun.exchange(false, std::memory_order_acq_rel)) {
+        if (g_boatBgThread.joinable()) g_boatBgThread.join();
+    }
+}
+
+void SetBoatBgWriter(bool active, float* thrPPtr, float* thrPtr, float gas) {
+    if (!active) {
+        g_boatBgActive.store(false, std::memory_order_release);
+        return;
+    }
+    g_boatBgThrPPtr.store(thrPPtr, std::memory_order_relaxed);
+    g_boatBgThrPtr.store(thrPtr, std::memory_order_relaxed);
+    g_boatBgGas.store(gas, std::memory_order_relaxed);
+    g_boatBgActive.store(true, std::memory_order_release);
+}
+
 }  // namespace
 
 void NotifyFeature(const char* title, const char* value, uint32_t accentRgb) {
@@ -519,6 +775,7 @@ bool Init() {
 
     if (!g_runThread.exchange(true)) {
         g_pollThread = std::thread(PollThreadProc);
+        BoatBgStart();
         if (!g_iniPath.empty())
             logger.Write(INFO, "[Freeform] Unified GTAV_Peripherals.asi active (%s)", g_iniPath.c_str());
     }
@@ -530,7 +787,10 @@ void Shutdown() {
     SetVirtualKeyHeld(g_tabKeyDown, VK_TAB, false);
     SetVirtualKeyHeld(g_counterKeyDown, 'E', false);
     SetVirtualKeyHeld(g_acceptKeyDown, VK_RETURN, false);
+    SetBoatBgWriter(false, nullptr, nullptr, 0.0f);
+    BoatDiagShutdown();
     SetBoatThrottleControlPatch(false);
+    BoatBgStop();
     g_runThread.store(false);
     if (g_pollThread.joinable()) g_pollThread.join();
     if (g_hudScaleform != 0) {
@@ -919,6 +1179,8 @@ void Tick() {
 
     if (!cfg.enabled || !controlOn) {
         SetBoatThrottleControlPatch(false);
+        SetBoatBgWriter(false, nullptr, nullptr, 0.0f);
+        BoatDiagUpdate(false, nullptr, nullptr);
         g_hoverHoldActive = false;
         g_hoverHoldVeh = 0;
         SetVirtualKeyHeld(g_fireKeyDown, VK_SPACE, false);
@@ -930,6 +1192,8 @@ void Tick() {
 
     if (g_curKind != gp::VehicleKind::Boat) {
         SetBoatThrottleControlPatch(false);
+        SetBoatBgWriter(false, nullptr, nullptr, 0.0f);
+        BoatDiagUpdate(false, nullptr, nullptr);
     }
 
     // 4. Inject Freeform Non-MT / Auxiliary Axes (first isolate vehicle driving from VR controller grip/trigger!)
@@ -1267,6 +1531,8 @@ void Tick() {
             const bool driveWanted = gas > 0.01f && aimContext && engineOn && !anchored;
 
             SetBoatThrottleControlPatch(driveWanted);
+            float* thrPPtr = VExt::GetThrottlePPtr(veh);
+            float* thrPtr = VExt::GetThrottlePtr(veh);
             float postThrP = preThrP;
             float postThr = preThr;
             if (driveWanted) {
@@ -1275,6 +1541,8 @@ void Tick() {
                 postThrP = VExt::GetThrottleP(veh);
                 postThr = VExt::GetThrottle(veh);
             }
+            SetBoatBgWriter(driveWanted && thrPPtr && thrPtr, thrPPtr, thrPtr, gas);
+            BoatDiagUpdate(driveWanted && driveBy, thrPPtr, thrPtr);
 
             const bool engineDriven = driveWanted &&
                 (preThrP >= gas * 0.25f || preThr >= gas * 0.25f || rpmBefore > 0.35f);
@@ -1301,24 +1569,29 @@ void Tick() {
                 }
             }
             const ULONGLONG logNow = GetTickCount64();
+            const unsigned long long bgWritesNow = g_boatBgWrites.load(std::memory_order_relaxed);
             const int logKey = (armed ? 1 : 0) | (driveBy ? 2 : 0) | (freeAim ? 4 : 0) |
                                (aimCtrl ? 8 : 0) | (atkCtrl ? 16 : 0) | (assistDv > 0.0f ? 32 : 0) |
                                (gas > 0.01f ? 64 : 0) | (engineOn ? 128 : 0) | (anchored ? 256 : 0) |
                                (padSuppressed ? 512 : 0) | (engineDriven ? 1024 : 0) |
-                               (g_boatThrottlePatchOwned ? 2048 : 0);
+                               (g_boatThrottlePatchOwned ? 2048 : 0) |
+                               (g_boatBpActive.load(std::memory_order_relaxed) ? 4096 : 0);
             if ((gas > 0.01f || armed || aimSignals) && (logNow - s_boatLastLogMs >= 500 || logKey != s_boatLastLogKey)) {
                 s_boatLastLogMs = logNow;
                 s_boatLastLogKey = logKey;
                 logger.Write(INFO,
                     "[Boat] armed=%d driveBy=%d freeAim=%d aimCtrl=%d atkCtrl=%d padSuppressed=%d patchOwned=%d "
                     "gas=%.2f brk=%.2f injectedPadAccel=%.2f preThrP=%.2f preThr=%.2f postThrP=%.2f postThr=%.2f rpm=%.2f "
-                    "engineDriven=%d assistDv=%.4f vFwd=%.2f speed=%.1f engine=%d anchor=%d prevIn=%d blockOther=%d",
+                    "engineDriven=%d assistDv=%.4f vFwd=%.2f speed=%.1f engine=%d anchor=%d prevIn=%d blockOther=%d "
+                    "bgWrites=%llu bpActive=%d bpCaps=%d",
                     armed ? 1 : 0, driveBy ? 1 : 0, freeAim ? 1 : 0, aimCtrl ? 1 : 0, atkCtrl ? 1 : 0,
                     padSuppressed ? 1 : 0, g_boatThrottlePatchOwned ? 1 : 0,
                     gas, brk, (gas > 0.01f) ? gas : 0.0f, preThrP, preThr, postThrP, postThr, rpmBefore,
                     engineDriven ? 1 : 0, assistDv, vFwd,
                     ENTITY::GET_ENTITY_SPEED(veh), engineOn ? 1 : 0, anchored ? 1 : 0,
-                    static_cast<int>(g_controls.PrevInput), g_curBlockOtherControllers ? 1 : 0);
+                    static_cast<int>(g_controls.PrevInput), g_curBlockOtherControllers ? 1 : 0,
+                    bgWritesNow, g_boatBpActive.load(std::memory_order_relaxed) ? 1 : 0,
+                    g_boatCapCount.load(std::memory_order_relaxed));
             }
         }
     }
