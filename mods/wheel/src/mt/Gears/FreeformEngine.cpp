@@ -110,6 +110,70 @@ ULONGLONG g_lastRecenterPulseMs = 0;
 ULONGLONG g_recenterHoldUntilMs = 0;
 ULONGLONG g_lastCamToggleMs = 0;
 
+// CycleCamera view-mode tracking + on-exit first-person restore.
+// Native context IDs (camControlHelperMetadataViewModes):
+//   0 ON_FOOT, 1 IN_VEHICLE (car), 2 ON_BIKE (motorcycle/bicycle),
+//   3 IN_BOAT, 4 IN_AIRCRAFT (plane), 5 IN_SUBMARINE, 6 IN_HELI, 7 IN_TURRET
+constexpr int kFirstPersonCamViewMode = 4;
+constexpr int kCamContextCount = 8;
+constexpr int kCamContextOnFoot = 0;
+constexpr int kCamContextVehicleLast = 6;
+bool g_camSessionActive = false;
+Vehicle g_camSessionVeh = 0;
+bool g_camExitHandled = false;
+bool g_camCycleUsed = false;
+int g_camPressSeq = 0;
+int g_camSavedPedView = kFirstPersonCamViewMode;
+int g_camSavedVehView = kFirstPersonCamViewMode;
+int g_camSavedCtxView[kCamContextCount] = {};
+struct PendingCamLog {
+    ULONGLONG dueMs = 0;
+    std::string tag;
+    int pressSeq = 0;
+    std::string reason;
+    int inVeh = 0;
+    int applied = -1;
+};
+std::vector<PendingCamLog> g_camPendingLogs;
+
+// HandHold signal shared memory from the custom OpenXR layer on the gaming PC.
+// Name: Local\GTAVXRHandHold, 24-byte struct.
+struct HandHoldSignal {
+    uint32_t magic;
+    uint32_t version;
+    uint32_t lost;
+    uint32_t reserved;
+    uint64_t tickMs;
+};
+static_assert(sizeof(HandHoldSignal) == 24, "HandHoldSignal must be 24 bytes");
+constexpr uint32_t kHandHoldMagic = 0x444C4848u;
+constexpr uint32_t kHandHoldVersion = 1u;
+constexpr ULONGLONG kHandHoldStaleMs = 1000;
+constexpr ULONGLONG kHandHoldRetryMs = 500;
+HANDLE g_handHoldMap = nullptr;
+const volatile HandHoldSignal* g_handHoldView = nullptr;
+ULONGLONG g_handHoldNextOpenMs = 0;
+enum class HandHoldUiState { Init, Absent, Invalid, Stale, Valid };
+HandHoldUiState g_handHoldUiState = HandHoldUiState::Init;
+bool g_handHoldValid = false;
+uint32_t g_handHoldLost = 0;
+int g_handHoldLastLost = -1;
+
+// Auto camera-on-controller-loss state
+bool g_camInVehicle = false;
+bool g_camExitBlocked = false;
+bool g_camManualUsed = false;
+bool g_camAutoApplied = false;
+bool g_autoCamLossHandled = false;
+int g_autoCamStage = 0; // 0 idle, 1 press1 down, 2 gap, 3 press2 down
+ULONGLONG g_autoCamStageEndMs = 0;
+bool g_autoCamEdgePending = false;
+int g_autoCamPressIndex = 0;
+constexpr ULONGLONG kAutoCamPressMs = 120;
+constexpr ULONGLONG kAutoCamGapMs = 160;
+enum class CyclePressSource { None, Manual, Auto };
+CyclePressSource g_cyclePressSource = CyclePressSource::None;
+
 // Exit hold timer state (center-vision popup + stay-after-trigger)
 bool g_exitHolding = false;
 bool g_exitFired = false;
@@ -303,6 +367,364 @@ void TriggerVrCameraTogglePulse(const gp::PeripheralsConfig& cfg, ULONGLONG now)
         CloseHandle(ev);
     }
     NotifyFeature("CAMERA VIEW", "1ST / 3RD PERSON", 0x38BDF8u);
+}
+
+void ReadCamViewModes(int& pedView, int& vehView, int& activeCtx, int ctxView[kCamContextCount]) {
+    pedView = CAM::GET_FOLLOW_PED_CAM_VIEW_MODE();
+    vehView = CAM::GET_FOLLOW_VEHICLE_CAM_VIEW_MODE();
+    activeCtx = CAM::GET_CAM_ACTIVE_VIEW_MODE_CONTEXT();
+    for (int i = 0; i < kCamContextCount; ++i) {
+        ctxView[i] = CAM::GET_CAM_VIEW_MODE_FOR_CONTEXT(i);
+    }
+}
+
+void LogCamViewModes(const char* tag, int pressSeq, const char* reason, int inVeh, int applied) {
+    int pedView = 0, vehView = 0, activeCtx = 0;
+    int ctx[kCamContextCount] = {};
+    ReadCamViewModes(pedView, vehView, activeCtx, ctx);
+    logger.Write(INFO,
+        "[Cam] %s press=%d reason=%s inVeh=%d dirty=%d applied=%d "
+        "pedView=%d vehView=%d activeCtx=%d "
+        "ctx(onFoot=%d car=%d bike=%d boat=%d aircraft=%d sub=%d heli=%d turret=%d) "
+        "saved(ped=%d veh=%d ctx0=%d)",
+        tag ? tag : "", pressSeq, reason ? reason : "-", inVeh, g_camCycleUsed ? 1 : 0, applied,
+        pedView, vehView, activeCtx,
+        ctx[0], ctx[1], ctx[2], ctx[3], ctx[4], ctx[5], ctx[6], ctx[7],
+        g_camSavedPedView, g_camSavedVehView, g_camSavedCtxView[0]);
+}
+
+void ScheduleCamLog(ULONGLONG dueMs, const char* tag, int pressSeq, const char* reason, int inVeh, int applied) {
+    PendingCamLog p;
+    p.dueMs = dueMs;
+    p.tag = tag ? tag : "";
+    p.pressSeq = pressSeq;
+    p.reason = reason ? reason : "-";
+    p.inVeh = inVeh;
+    p.applied = applied;
+    g_camPendingLogs.push_back(std::move(p));
+}
+
+void FlushPendingCamLogs(ULONGLONG now) {
+    for (size_t i = 0; i < g_camPendingLogs.size();) {
+        if (g_camPendingLogs[i].dueMs <= now) {
+            const PendingCamLog& p = g_camPendingLogs[i];
+            LogCamViewModes(p.tag.c_str(), p.pressSeq, p.reason.c_str(), p.inVeh, p.applied);
+            g_camPendingLogs.erase(g_camPendingLogs.begin() + static_cast<std::ptrdiff_t>(i));
+        } else {
+            ++i;
+        }
+    }
+}
+
+void RestoreFirstPersonCamModes() {
+    CAM::SET_FOLLOW_VEHICLE_CAM_VIEW_MODE(kFirstPersonCamViewMode);
+    CAM::SET_FOLLOW_PED_CAM_VIEW_MODE(kFirstPersonCamViewMode);
+    // Reset every class context (on-foot, car, bike/motorcycle/bicycle, boat,
+    // aircraft/plane, submarine, helicopter) so re-entering any vehicle is first-person.
+    for (int ctx = kCamContextOnFoot; ctx <= kCamContextVehicleLast; ++ctx) {
+        CAM::SET_CAM_VIEW_MODE_FOR_CONTEXT(ctx, kFirstPersonCamViewMode);
+    }
+}
+
+void CancelAutoCameraSequence(const char* reason, bool logEvent) {
+    if (g_autoCamStage == 0 && !g_autoCamEdgePending) return;
+    if (logEvent) {
+        char r[128] = {};
+        std::snprintf(r, sizeof(r), "reason=%s stage=%d", reason ? reason : "-", g_autoCamStage);
+        LogCamViewModes("auto CANCEL", g_camPressSeq, r, g_camInVehicle ? 1 : 0, -1);
+    }
+    g_autoCamStage = 0;
+    g_autoCamStageEndMs = 0;
+    g_autoCamEdgePending = false;
+    g_autoCamPressIndex = 0;
+}
+
+void RestoreAutoCameraFirstPerson(ULONGLONG now, const char* reason) {
+    LogCamViewModes("auto restore BEFORE", g_camPressSeq, reason, g_camInVehicle ? 1 : 0, -1);
+    RestoreFirstPersonCamModes();
+    g_camCycleUsed = false;
+    g_camAutoApplied = false;
+    LogCamViewModes("auto restore AFTER", g_camPressSeq, reason, g_camInVehicle ? 1 : 0, 1);
+    ScheduleCamLog(now + 250, "auto restore AFTER+250ms", g_camPressSeq, reason, g_camInVehicle ? 1 : 0, 1);
+}
+
+void LogSignalStateTransition(HandHoldUiState next, const char* tag, const char* reason) {
+    if (next == g_handHoldUiState) return;
+    g_handHoldUiState = next;
+    LogCamViewModes(tag, 0, reason, g_camInVehicle ? 1 : 0, -1);
+}
+
+bool UpdateHandHoldSignal(ULONGLONG now) {
+    if (!g_handHoldView) {
+        if (now >= g_handHoldNextOpenMs) {
+            g_handHoldNextOpenMs = now + kHandHoldRetryMs;
+            HANDLE h = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\GTAVXRHandHold");
+            if (!h) {
+                g_handHoldValid = false;
+                g_handHoldLost = 0;
+                LogSignalStateTransition(HandHoldUiState::Absent, "signal ABSENT",
+                    "OpenFileMapping failed; retryMs=500");
+            } else {
+                const void* mapped = MapViewOfFile(h, FILE_MAP_READ, 0, 0, sizeof(HandHoldSignal));
+                if (!mapped) {
+                    CloseHandle(h);
+                    g_handHoldValid = false;
+                    g_handHoldLost = 0;
+                    LogSignalStateTransition(HandHoldUiState::Absent, "signal ABSENT",
+                        "MapViewOfFile failed; retryMs=500");
+                } else {
+                    g_handHoldMap = h;
+                    g_handHoldView = static_cast<const volatile HandHoldSignal*>(mapped);
+                }
+            }
+        }
+        if (!g_handHoldView) return false;
+    }
+
+    HandHoldSignal s{};
+    s.magic = g_handHoldView->magic;
+    s.version = g_handHoldView->version;
+    s.lost = g_handHoldView->lost;
+    s.reserved = g_handHoldView->reserved;
+    s.tickMs = g_handHoldView->tickMs;
+
+    if (s.magic != kHandHoldMagic || s.version != kHandHoldVersion) {
+        g_handHoldValid = false;
+        g_handHoldLost = 0;
+        char r[160] = {};
+        std::snprintf(r, sizeof(r), "magic=0x%08X ver=%u (treated absent)", s.magic, s.version);
+        LogSignalStateTransition(HandHoldUiState::Invalid, "signal INVALID", r);
+        return false;
+    }
+
+    const uint64_t now64 = static_cast<uint64_t>(now);
+    const uint64_t ageMs = now64 - s.tickMs;
+    if (ageMs > static_cast<uint64_t>(kHandHoldStaleMs)) {
+        g_handHoldValid = false;
+        g_handHoldLost = 0;
+        char r[160] = {};
+        std::snprintf(r, sizeof(r), "ageMs=%llu lost=%u (treated absent)",
+                      static_cast<unsigned long long>(ageMs), s.lost ? 1u : 0u);
+        LogSignalStateTransition(HandHoldUiState::Stale, "signal STALE", r);
+        return false;
+    }
+
+    g_handHoldValid = true;
+    g_handHoldLost = s.lost ? 1u : 0u;
+    if (g_handHoldUiState != HandHoldUiState::Valid) {
+        char r[160] = {};
+        std::snprintf(r, sizeof(r), "lost=%u ageMs=%llu tickMs=%llu",
+                      g_handHoldLost, static_cast<unsigned long long>(ageMs),
+                      static_cast<unsigned long long>(s.tickMs));
+        LogSignalStateTransition(HandHoldUiState::Valid, "signal FOUND", r);
+    }
+    return true;
+}
+
+void CloseHandHoldMapping() {
+    if (g_handHoldView) {
+        const void* raw = const_cast<const void*>(reinterpret_cast<const volatile void*>(g_handHoldView));
+        UnmapViewOfFile(raw);
+        g_handHoldView = nullptr;
+    }
+    if (g_handHoldMap) {
+        CloseHandle(g_handHoldMap);
+        g_handHoldMap = nullptr;
+    }
+    g_handHoldNextOpenMs = 0;
+    g_handHoldUiState = HandHoldUiState::Init;
+    g_handHoldValid = false;
+    g_handHoldLost = 0;
+    g_handHoldLastLost = -1;
+}
+
+void UpdateAutoCamera(const gp::PeripheralsConfig& cfg, ULONGLONG now, bool canControl,
+                      bool physicalCycleJust, bool physicalCycleDown) {
+    g_cyclePressSource = CyclePressSource::None;
+    const bool sigValid = UpdateHandHoldSignal(now);
+
+    // A hand press always wins and cancels any in-flight automatic sequence.
+    if (physicalCycleJust) {
+        if (g_autoCamStage != 0 || g_autoCamEdgePending) {
+            CancelAutoCameraSequence("manualPress", true);
+        }
+        g_camManualUsed = true;
+        g_camAutoApplied = false;
+        g_cyclePressSource = CyclePressSource::Manual;
+        // Keep the physical g_actJust/g_actDown state untouched.
+    }
+
+    if (sigValid) {
+        const uint32_t lost = g_handHoldLost;
+        if (g_handHoldLastLost != static_cast<int>(lost)) {
+            if (g_handHoldLastLost != -1) {
+                char r[96] = {};
+                std::snprintf(r, sizeof(r), "lost %d->%u", g_handHoldLastLost, lost);
+                LogCamViewModes("signal lost", g_camPressSeq, r, g_camInVehicle ? 1 : 0, -1);
+            }
+            g_handHoldLastLost = static_cast<int>(lost);
+        }
+
+        if (lost == 0) {
+            g_autoCamLossHandled = false;
+            if (g_autoCamStage != 0 || g_autoCamEdgePending) {
+                CancelAutoCameraSequence("lostCleared", true);
+            }
+            if (g_camAutoApplied && g_camInVehicle && !g_camManualUsed &&
+                !g_camExitHandled && !g_camExitBlocked) {
+                RestoreAutoCameraFirstPerson(now, "lostCleared");
+            } else if (g_camAutoApplied && !g_camInVehicle) {
+                g_camAutoApplied = false;
+                g_camCycleUsed = false;
+            }
+        } else if (lost == 1) {
+            if (!g_autoCamLossHandled && cfg.autoCameraOnControllerLoss) {
+                if (g_camInVehicle && canControl && !g_camExitHandled && !g_camExitBlocked &&
+                    !physicalCycleDown) {
+                    if (g_camManualUsed) {
+                        g_autoCamLossHandled = true;
+                        LogCamViewModes("auto SKIP", g_camPressSeq, "manualCycleCameraUsed",
+                                        g_camInVehicle ? 1 : 0, -1);
+                    } else if (g_camAutoApplied) {
+                        g_autoCamLossHandled = true;
+                    } else {
+                        g_autoCamLossHandled = true;
+                        g_autoCamStage = 1;
+                        g_autoCamStageEndMs = now + kAutoCamPressMs;
+                        g_autoCamEdgePending = true;
+                        g_autoCamPressIndex = 1;
+                        char r[128] = {};
+                        std::snprintf(r, sizeof(r), "lost=1 pressMs=%llu gapMs=%llu",
+                                      static_cast<unsigned long long>(kAutoCamPressMs),
+                                      static_cast<unsigned long long>(kAutoCamGapMs));
+                        LogCamViewModes("auto START", g_camPressSeq, r,
+                                        g_camInVehicle ? 1 : 0, -1);
+                    }
+                }
+            }
+        }
+    }
+
+    if (g_autoCamStage != 0) {
+        if (!cfg.autoCameraOnControllerLoss) {
+            CancelAutoCameraSequence("settingOff", true);
+            if (g_camAutoApplied && g_camInVehicle && !g_camManualUsed &&
+                !g_camExitHandled && !g_camExitBlocked) {
+                RestoreAutoCameraFirstPerson(now, "settingOff");
+            }
+        } else if (!canControl || !g_camInVehicle || g_camExitHandled || g_camExitBlocked) {
+            CancelAutoCameraSequence("exitOrNoControl", true);
+            if (g_camAutoApplied && g_camInVehicle && !g_camManualUsed &&
+                !g_camExitHandled && !g_camExitBlocked) {
+                RestoreAutoCameraFirstPerson(now, "exitOrNoControl");
+            }
+        } else if (now >= g_autoCamStageEndMs) {
+            if (g_autoCamStage == 1) {
+                g_autoCamStage = 2;
+                g_autoCamStageEndMs = now + kAutoCamGapMs;
+                LogCamViewModes("auto RELEASE", g_camPressSeq, "press1",
+                                g_camInVehicle ? 1 : 0, -1);
+            } else if (g_autoCamStage == 2) {
+                g_autoCamStage = 3;
+                g_autoCamStageEndMs = now + kAutoCamPressMs;
+                g_autoCamEdgePending = true;
+                g_autoCamPressIndex = 2;
+                LogCamViewModes("auto PRESS2", g_camPressSeq, "lost=1",
+                                g_camInVehicle ? 1 : 0, -1);
+            } else if (g_autoCamStage == 3) {
+                g_autoCamStage = 0;
+                g_autoCamStageEndMs = 0;
+                g_autoCamPressIndex = 0;
+                LogCamViewModes("auto DONE", g_camPressSeq, "twoPresses",
+                                g_camInVehicle ? 1 : 0, -1);
+            }
+        }
+    }
+
+    // Feed the synthetic press/release into the exact action state physical input uses.
+    if (physicalCycleJust) {
+        // leave physical state as-is; the physical camera block will handle it as manual
+    } else if (g_autoCamStage == 1 || g_autoCamStage == 3) {
+        const bool edge = g_autoCamEdgePending;
+        g_autoCamEdgePending = false;
+        g_actJust[gp::A_CycleCamera] = edge;
+        g_actDown[gp::A_CycleCamera] = true;
+        if (edge) {
+            g_cyclePressSource = CyclePressSource::Auto;
+            g_actHoldStart[gp::A_CycleCamera] = now;
+            g_camAutoApplied = true;
+        }
+    } else if (g_autoCamStage == 2) {
+        g_actJust[gp::A_CycleCamera] = false;
+        g_actDown[gp::A_CycleCamera] = false;
+    }
+}
+
+void UpdateVehicleCameraExitState(const gp::PeripheralsConfig& cfg, ULONGLONG now, Ped ped) {
+    const bool pedExists = ENTITY::DOES_ENTITY_EXIST(ped) != FALSE;
+    const bool inAnyVeh = pedExists && (PED::IS_PED_IN_ANY_VEHICLE(ped, FALSE) != FALSE);
+    const Vehicle curVeh = inAnyVeh ? PED::GET_VEHICLE_PED_IS_IN(ped, FALSE) : 0;
+    const bool deadOrDying = pedExists &&
+        ((ENTITY::IS_ENTITY_DEAD(ped, FALSE) != FALSE) || (PED::IS_PED_DEAD_OR_DYING(ped, TRUE) != FALSE));
+    const bool arrested = pedExists &&
+        ((PLAYER::IS_PLAYER_BEING_ARRESTED(g_player, TRUE) != FALSE) ||
+         (PLAYER::IS_PLAYER_BEING_ARRESTED(g_player, FALSE) != FALSE));
+    const bool leavingTask = pedExists && (TASK::GET_IS_TASK_ACTIVE(ped, 167) != FALSE);
+
+    g_camInVehicle = inAnyVeh;
+    g_camExitBlocked = inAnyVeh && (leavingTask || deadOrDying || arrested);
+
+    auto finishSession = [&](const char* reason, bool stillInVeh) {
+        if (g_autoCamStage != 0 || g_autoCamEdgePending) {
+            CancelAutoCameraSequence("vehicleExit", true);
+        }
+        LogCamViewModes("exit BEFORE", g_camPressSeq, reason, stillInVeh ? 1 : 0, -1);
+        const bool applied = g_camCycleUsed && cfg.restoreCameraOnExit;
+        if (applied) RestoreFirstPersonCamModes();
+        g_camCycleUsed = false;
+        g_camAutoApplied = false;
+        g_camManualUsed = false;
+        LogCamViewModes("exit AFTER", g_camPressSeq, reason, stillInVeh ? 1 : 0, applied ? 1 : 0);
+        ScheduleCamLog(now + 250, "exit AFTER+250ms", g_camPressSeq, reason, stillInVeh ? 1 : 0, applied ? 1 : 0);
+        g_camExitHandled = true;
+    };
+
+    if (inAnyVeh) {
+        if (!g_camSessionActive || curVeh != g_camSessionVeh) {
+            if (g_camSessionActive && curVeh != g_camSessionVeh && !g_camExitHandled) {
+                finishSession("vehChange", true);
+            }
+            if (g_autoCamStage != 0 || g_autoCamEdgePending) {
+                CancelAutoCameraSequence("newVehicle", true);
+            }
+            g_camSessionActive = true;
+            g_camSessionVeh = curVeh;
+            g_camExitHandled = false;
+            g_camCycleUsed = false;
+            g_camPressSeq = 0;
+            g_camManualUsed = false;
+            g_camAutoApplied = false;
+            return;
+        }
+        if (!g_camExitHandled && (leavingTask || deadOrDying || arrested)) {
+            const char* reason = leavingTask ? "leaveTask" : (arrested ? "arrest" : "dead");
+            finishSession(reason, true);
+        }
+        return;
+    }
+
+    if (g_camSessionActive) {
+        if (!g_camExitHandled) {
+            const char* reason = deadOrDying ? "dead" : (arrested ? "arrest" : "notInVeh");
+            finishSession(reason, false);
+        }
+        g_camSessionActive = false;
+        g_camSessionVeh = 0;
+        g_camExitHandled = false;
+    } else if (g_camCycleUsed) {
+        finishSession("strayNoVeh", false);
+        g_camExitHandled = false;
+    }
 }
 
 // Vehicle classification, state-mode detection, and per-model capability tables
@@ -926,6 +1348,7 @@ bool Init() {
 }
 
 void Shutdown() {
+    CloseHandHoldMapping();
     SetVirtualKeyHeld(g_fireKeyDown, VK_SPACE, false);
     SetVirtualKeyHeld(g_tabKeyDown, VK_TAB, false);
     SetVirtualKeyHeld(g_counterKeyDown, 'E', false);
@@ -1185,12 +1608,18 @@ void Tick() {
     }
 
     const ULONGLONG now = GetTickCount64();
+    FlushPendingCamLogs(now);
     const bool paused = (HUD::IS_PAUSE_MENU_ACTIVE() != FALSE);
     const Ped ped = PLAYER::PLAYER_PED_ID();
+    UpdateVehicleCameraExitState(cfg, now, ped);
     const Vehicle veh = g_hasControlVeh ? g_playerVehicle : 0;
     const bool driverOk = g_hasControlVeh &&
                           (!cfg.requireDriverSeat || VEHICLE::GET_PED_IN_VEHICLE_SEAT(veh, -1, FALSE) == ped);
     const bool controlOn = g_hasControlVeh && g_curCategoryEnabled && driverOk && !paused && PLAYER::IS_PLAYER_CONTROL_ON(g_player);
+    const bool canControl = cfg.enabled && controlOn;
+    const bool physicalCycleJust = canControl && (g_actJust[gp::A_CycleCamera] != false);
+    const bool physicalCycleDown = (g_actDown[gp::A_CycleCamera] != false);
+    UpdateAutoCamera(cfg, now, canControl, physicalCycleJust, physicalCycleDown);
 
     // 1. VR R3+L3 Recenter (VR mode only)
     if (cfg.enabled && cfg.vrMode && g_actJust[gp::A_VRRecenter]) {
@@ -2013,10 +2442,30 @@ void Tick() {
     if (g_actDown[gp::A_RadioWheel]) InjectControl(eControl::ControlVehicleRadioWheel);
     if (g_actDown[gp::A_TargetCamera]) InjectControl(eControl::ControlVehicleFlyAttackCamera);
     pulseAction(gp::A_CinematicCamera, 80, eControl::ControlVehicleCinCam);
-    if (g_actJust[gp::A_CycleCamera] && cfg.vrMode) {
-        TriggerVrCameraTogglePulse(cfg, now);
+    const bool cycleCameraJust = g_actJust[gp::A_CycleCamera];
+    const bool cycleCameraAuto = (g_cyclePressSource == CyclePressSource::Auto);
+    const char* cycleCameraReason = cycleCameraAuto ? "auto" : "manual";
+    if (cycleCameraJust) {
+        if (cycleCameraAuto) {
+            g_camAutoApplied = true;
+        } else {
+            g_camManualUsed = true;
+            g_camAutoApplied = false;
+        }
+        if (!g_camCycleUsed) {
+            int activeCtx = 0;
+            ReadCamViewModes(g_camSavedPedView, g_camSavedVehView, activeCtx, g_camSavedCtxView);
+        }
+        ++g_camPressSeq;
+        LogCamViewModes("press BEFORE", g_camPressSeq, cycleCameraReason, 1, -1);
+        g_camCycleUsed = true;
+        if (cfg.vrMode) TriggerVrCameraTogglePulse(cfg, now);
     }
     pulseAction(gp::A_CycleCamera, 80, eControl::ControlNextCamera);
+    if (cycleCameraJust) {
+        LogCamViewModes("press AFTER+0ms", g_camPressSeq, cycleCameraReason, 1, -1);
+        ScheduleCamLog(now + 250, "press AFTER+250ms", g_camPressSeq, cycleCameraReason, 1, -1);
+    }
     pulseAction(gp::A_TargetLeft, 80, eControl::ControlVehicleFlySelectTargetLeft);
     pulseAction(gp::A_TargetRight, 80, eControl::ControlVehicleFlySelectTargetRight);
     if (g_actDown[gp::A_ContextAction]) InjectControl(eControl::ControlContext);

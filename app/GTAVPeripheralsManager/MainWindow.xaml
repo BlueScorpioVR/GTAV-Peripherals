@@ -436,6 +436,8 @@
                             <WrapPanel>
                                 <CheckBox Content="Mod Master Enable" IsChecked="{Binding Peripherals.Enabled}" Margin="0,2,16,2"/>
                                 <CheckBox Content="VR Mode (GTAVXR Recenter Active)" IsChecked="{Binding Peripherals.VrMode}" Margin="0,2,16,2"/>
+                                <CheckBox Content="Restore First-Person Camera After CycleCamera On Exit" IsChecked="{Binding Peripherals.RestoreCameraOnExit}" Margin="0,2,16,2"/>
+                                <CheckBox Content="Auto Cycle Camera When VR Controllers Lost" IsChecked="{Binding Peripherals.AutoCameraOnControllerLoss}" Margin="0,2,16,2"/>
                                 <CheckBox Content="Require Driver / Pilot Seat" IsChecked="{Binding Peripherals.RequireDriverSeat}" Margin="0,2,16,2"/>
                                 <CheckBox Content="Fire Only If Vehicle Armed" IsChecked="{Binding Peripherals.FireOnlyIfArmed}" Margin="0,2,16,2"/>
                                 <CheckBox Content="POV Diagonals Trigger Cardinals" IsChecked="{Binding Peripherals.PovDiagonalsTriggerCardinals}" Margin="0,2,16,2"/>

@@ -803,6 +803,8 @@ struct VehicleProfileCfg {
 struct PeripheralsConfig {
     bool enabled = true;
     bool vrMode = true;
+    bool restoreCameraOnExit = true;
+    bool autoCameraOnControllerLoss = true;
     bool requireDriverSeat = true;
     bool fireOnlyIfArmed = true;
     bool povDiagonalsTriggerCardinals = true;
@@ -891,6 +893,8 @@ inline bool LoadPeripheralsConfig(const std::string& path, PeripheralsConfig& ou
     PeripheralsConfig c{};
     c.enabled = ini.GetBool("General", "Enabled", c.enabled);
     c.vrMode = ini.GetBool("General", "VrMode", c.vrMode);
+    c.restoreCameraOnExit = ini.GetBool("General", "RestoreCameraOnExit", c.restoreCameraOnExit);
+    c.autoCameraOnControllerLoss = ini.GetBool("General", "AutoCameraOnControllerLoss", c.autoCameraOnControllerLoss);
     c.requireDriverSeat = ini.GetBool("General", "RequireDriverSeat", c.requireDriverSeat);
     c.fireOnlyIfArmed = ini.GetBool("General", "FireOnlyIfArmed", c.fireOnlyIfArmed);
     c.povDiagonalsTriggerCardinals = ini.GetBool("General", "PovDiagonalsTriggerCardinals", c.povDiagonalsTriggerCardinals);

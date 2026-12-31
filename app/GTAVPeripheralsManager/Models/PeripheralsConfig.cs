@@ -909,6 +909,12 @@ public sealed class PeripheralsConfig : ObservableObject
     private bool _vrMode = true;
     public bool VrMode { get => _vrMode; set => SetCfg(ref _vrMode, value); }
 
+    private bool _restoreCameraOnExit = true;
+    public bool RestoreCameraOnExit { get => _restoreCameraOnExit; set => SetCfg(ref _restoreCameraOnExit, value); }
+
+    private bool _autoCameraOnControllerLoss = true;
+    public bool AutoCameraOnControllerLoss { get => _autoCameraOnControllerLoss; set => SetCfg(ref _autoCameraOnControllerLoss, value); }
+
     private bool _requireDriverSeat = true;
     public bool RequireDriverSeat { get => _requireDriverSeat; set => SetCfg(ref _requireDriverSeat, value); }
 
@@ -1092,6 +1098,8 @@ public sealed class PeripheralsConfig : ObservableObject
 
             Enabled = doc.GetBool("General", "Enabled", true);
             VrMode = doc.GetBool("General", "VrMode", true);
+            RestoreCameraOnExit = doc.GetBool("General", "RestoreCameraOnExit", true);
+            AutoCameraOnControllerLoss = doc.GetBool("General", "AutoCameraOnControllerLoss", true);
             RequireDriverSeat = doc.GetBool("General", "RequireDriverSeat", true);
             FireOnlyIfArmed = doc.GetBool("General", "FireOnlyIfArmed", true);
             PovDiagonalsTriggerCardinals = doc.GetBool("General", "PovDiagonalsTriggerCardinals", true);
@@ -1219,6 +1227,8 @@ public sealed class PeripheralsConfig : ObservableObject
         sb.AppendLine("[General]");
         sb.AppendLine($"Enabled = {B(Enabled)}");
         sb.AppendLine($"VrMode = {B(VrMode)}");
+        sb.AppendLine($"RestoreCameraOnExit = {B(RestoreCameraOnExit)}");
+        sb.AppendLine($"AutoCameraOnControllerLoss = {B(AutoCameraOnControllerLoss)}");
         sb.AppendLine($"RequireDriverSeat = {B(RequireDriverSeat)}");
         sb.AppendLine($"FireOnlyIfArmed = {B(FireOnlyIfArmed)}");
         sb.AppendLine($"PovDiagonalsTriggerCardinals = {B(PovDiagonalsTriggerCardinals)}");
@@ -1533,6 +1543,8 @@ public sealed class PeripheralsConfig : ObservableObject
         {
             Enabled = true;
             VrMode = true;
+            RestoreCameraOnExit = true;
+            AutoCameraOnControllerLoss = true;
             RequireDriverSeat = true;
             FireOnlyIfArmed = true;
             PovDiagonalsTriggerCardinals = true;
